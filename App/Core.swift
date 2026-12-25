@@ -51,6 +51,13 @@ struct RoomModel: Codable, Equatable {
     var openings: [Opening]
     var extra: [[Double]]
     var notes: [String]
+    // поля приложения и обмера снаружи; в файлах старых версий их нет
+    var outside: Bool? = nil
+    var ridge: Double? = nil
+    var object: String? = nil
+    var floor: Int? = nil
+
+    var isOutside: Bool { outside ?? false }
 }
 
 // MARK: - Результат расчёта
@@ -100,6 +107,9 @@ struct Plan: Decodable {
     var warnings: [String]
     var prims: [Prim]
     var bounds: [Double]
+    var facade: [Prim]
+    var facadeBounds: [Double]
+    var corners: [[Double]]
 }
 
 // MARK: - Скан для передачи в ядро (метры, оси ARKit)
@@ -126,6 +136,68 @@ struct ScanInput: Codable {
 struct ScanSection: Codable {
     var label: String
     var c: [Double]
+}
+
+// MARK: - Обмер снаружи и крыша
+
+struct OutsideItem: Codable {
+    var id: String
+    var kind: String
+    var wall: Int       // стена от угла wall к следующему
+    var off: Double
+    var w: Double
+    var h: Double
+    var sill: Double
+}
+
+struct OutsideInput: Codable {
+    var name: String
+    var points: [[Double]]
+    var closing: [Double]?
+    var items: [OutsideItem]
+    var eave: Double?
+    var ridge: Double?
+}
+
+enum RoofKind: String, Codable, CaseIterable, Identifiable {
+    case gable, hip, shed, flat
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .gable: return "Двускатная"
+        case .hip: return "Вальмовая"
+        case .shed: return "Односкатная"
+        case .flat: return "Плоская"
+        }
+    }
+}
+
+struct RoofModel: Codable, Equatable {
+    var name: String = ""
+    var kind: RoofKind = .gable
+    var L: Double = 10_000
+    var W: Double = 8_000
+    var rise: Double = 2_500
+    var over: Double = 500
+    var scale: Double = 100
+}
+
+struct RoofPlan: Decodable {
+    var angle: Double
+    var percent: Double
+    var area: Double
+    var planArea: Double
+    var rafter: Double
+    var ridge: Double
+    var hip: Double
+    var warnings: [String]
+    var prims: [Prim]
+    var bounds: [Double]
+}
+
+struct FloorSheet: Codable {
+    var name: String
+    var rooms: [RoomModel]
 }
 
 struct CoreError: LocalizedError {
@@ -186,8 +258,19 @@ final class Core {
     }
 
     /// DXF R12 в кодировке Windows-1251, как её ждёт ZWCAD.
-    func dxf(_ model: RoomModel) throws -> Data {
-        let text = try call("dxfText", [json(model)])
+    func dxf(_ model: RoomModel) throws -> Data { try cp1251(call("dxfText", [json(model)])) }
+    func dxf(_ roof: RoofModel) throws -> Data { try cp1251(call("roofDxfText", [json(roof)])) }
+    func dxf(_ floor: FloorSheet) throws -> Data { try cp1251(call("floorDxfText", [json(floor)])) }
+
+    func outside(_ input: OutsideInput) throws -> RoomModel {
+        try decode(RoomModel.self, call("outsideJSON", [json(input)]))
+    }
+
+    func roof(_ model: RoofModel) throws -> RoofPlan {
+        try decode(RoofPlan.self, call("roofJSON", [json(model)]))
+    }
+
+    private func cp1251(_ text: String) throws -> Data {
         guard let data = text.data(using: .windowsCP1251, allowLossyConversion: true) else {
             throw CoreError(text: "Не удалось записать DXF")
         }

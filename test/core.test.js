@@ -112,3 +112,43 @@ test('ниша, отделённая проёмом, входит в комна�
   const r = O.compute(O.importScan(s)); assert.ok(Math.abs(r.area - 15.625) < 0.01, r.area); assert.equal(r.openings.length, 0);
   assert.equal(new Set(r.walls.map(w => w.id)).size, 8);
 });
+
+// Обход дома по углам; dir=-1 — по часовой. План Y вверх -> ARKit z = -y.
+function walk(Q, dir, drift = [0, 0], items = []) {
+  const P = dir < 0 ? [Q[0], ...Q.slice(1).reverse()] : Q, n = P.length;
+  const len = P.map((p, i) => Math.hypot(P[(i + 1) % n][0] - p[0], P[(i + 1) % n][1] - p[1])), all = len.reduce((a, b) => a + b);
+  let c = 0; const pts = P.map((p, i) => { const f = c / all; c += len[i]; return [p[0] + drift[0] * f, -1.4, -(p[1] + drift[1] * f)]; });
+  return { name: 'Дом', points: pts, closing: [P[0][0] + drift[0], -1.4, -(P[0][1] + drift[1])], items, eave: 3, ridge: 5.5 };
+}
+const HOUSE = [[0, 0], [10, 0], [10, 8], [0, 8]];
+test('снаружи: размеры не зависят от направления обхода, невязка разложена', () => {
+  for (const d of [1, -1]) {
+    const m = O.importOutside(walk(HOUSE, d, [0.12, -0.05])), r = O.compute(m);
+    assert.ok(Math.abs(r.area - 80) < 0.3, r.area); assert.equal(r.height, 3000); assert.ok(r.warnings.some(s => /130 мм на 36,[01] м/.test(s)), r.warnings.join());
+    assert.ok(r.walls.every(w => { const mid = [(w.a[0] + w.b[0]) / 2 + w.out[0] * 100, (w.a[1] + w.b[1]) / 2 + w.out[1] * 100]; const xs = r.corners.map(c => c[0]), ys = r.corners.map(c => c[1]);
+      return mid[0] > Math.min(...xs) && mid[0] < Math.max(...xs) && mid[1] > Math.min(...ys) && mid[1] < Math.max(...ys); }), 'толщина должна идти внутрь дома');
+  }
+});
+test('снаружи: окно на том же месте при любом обходе, отступ слева если смотреть с улицы', () => {
+  // южная стена y=0, окно от x=1 до x=2.5; с улицы (с юга) левый угол x=0
+  const a = O.compute(O.importOutside(walk(HOUSE, 1, [0, 0], [{ id: 'o', kind: 'window', wall: 0, off: 1, w: 1.5, h: 1.4, sill: 0.9 }]))).openings[0];
+  const b = O.compute(O.importOutside(walk(HOUSE, -1, [0, 0], [{ id: 'o', kind: 'window', wall: 3, off: 7.5, w: 1.5, h: 1.4, sill: 0.9 }]))).openings[0];
+  assert.equal(a.off, 1000); assert.equal(b.off, 1000); assert.equal(a.sill, 900);
+});
+test('снаружи: мало углов — понятная ошибка', () => assert.throws(() => O.importOutside({ points: [[0, 0, 0], [1, 0, 0]] }), /три угла/));
+test('крыша: площади, уклон, длины', () => {
+  const near = (a, b, e = 0.01) => assert.ok(Math.abs(a - b) < e, a + ' != ' + b);
+  const g = O.roofCompute({ kind: 'gable', L: 10000, W: 8000, rise: 3000, over: 500 });
+  near(g.angle, 36.87); near(g.area, 2 * 11 * 4.5 / 0.8); assert.equal(g.rafter, 5625); assert.equal(g.ridge, 11000);
+  const h = O.roofCompute({ kind: 'hip', L: 8000, W: 10000, rise: 3000, over: 0 });
+  near(h.area, 80 / Math.cos(Math.atan(0.75))); assert.equal(h.ridge, 2000); near(h.hip, Math.sqrt(16 + 16 + 9) * 1000, 1); assert.equal(h.warnings.length, 1);
+  near(O.roofCompute({ kind: 'shed', L: 6000, W: 4000, rise: 1000, over: 0 }).area, 6 * Math.sqrt(17));
+  near(O.roofCompute({ kind: 'flat', L: 6000, W: 4000, over: 0 }).area, 24);
+  assert.throws(() => O.roofCompute({ kind: 'gable', L: 1, W: 1, rise: 0 }), /конька/);
+});
+test('DXF снаружи, крыши и этажа без мусора', () => {
+  const m = O.importRooms(flat()), files = [O.dxf(O.importOutside(walk(HOUSE, 1))), O.floorDxf({ name: '1 этаж', rooms: m }),
+    ...['gable', 'hip', 'shed', 'flat'].map(kind => O.roofDxf({ kind, L: 10000, W: 8000, rise: 2500, over: 500, name: 'Дом' }))];
+  for (const s of files) { assert.ok(!/NaN|undefined|null|Infinity/.test(s)); assert.ok(s.endsWith('EOF\r\n')); }
+  assert.ok(files[1].includes('Итого'));
+});

@@ -2,9 +2,11 @@ import SwiftUI
 
 /// Рисует те же примитивы, что уходят в DXF. Всегда чёрным по белому, как на листе.
 struct PlanCanvas: View {
-    var plan: Plan
-    var selected: String?
-    var onTap: (String) -> Void
+    var prims: [Prim]
+    var bounds: [Double]
+    var walls: [PlanWall] = []
+    var selected: String? = nil
+    var onTap: (String) -> Void = { _ in }
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
     @State private var shift: CGSize = .zero
@@ -19,7 +21,7 @@ struct PlanCanvas: View {
     }
 
     private func fit(_ size: CGSize) -> Fit {
-        let b = plan.bounds.map { CGFloat($0) }
+        let b = bounds.map { CGFloat($0) }
         let w = max(b[2] - b[0], 1), h = max(b[3] - b[1], 1)
         let k = min((size.width - 16) / w, (size.height - 16) / h) * zoom
         return Fit(k: k, origin: CGPoint(
@@ -31,13 +33,13 @@ struct PlanCanvas: View {
         GeometryReader { geo in
             Canvas { ctx, size in
                 let f = fit(size)
-                if let id = selected, let w = plan.walls.first(where: { $0.id == id }) {
+                if let id = selected, let w = walls.first(where: { $0.id == id }) {
                     var path = Path()
                     path.move(to: f.point(w.a[0], w.a[1]))
                     path.addLine(to: f.point(w.b[0], w.b[1]))
                     ctx.stroke(path, with: .color(.orange.opacity(0.6)), style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 }
-                for e in plan.prims { draw(e, ctx, f) }
+                for e in prims { draw(e, ctx, f) }
             }
             .background(Color.white)
             .contentShape(Rectangle())
@@ -47,7 +49,7 @@ struct PlanCanvas: View {
                 }
                 .onEnded { _ in baseShift = shift })
             .simultaneousGesture(MagnificationGesture()
-                .onChanged { zoom = min(max(baseZoom * $0, 1), 8) }
+                .onChanged { zoom = min(max(baseZoom * $0, 1), 20) }
                 .onEnded { _ in
                     baseZoom = zoom
                     if zoom == 1 { shift = .zero; baseShift = .zero }
@@ -106,7 +108,7 @@ struct PlanCanvas: View {
     private func tap(_ at: CGPoint, _ size: CGSize) {
         let f = fit(size)
         var best: (id: String, d: CGFloat)?
-        for w in plan.walls {
+        for w in walls {
             let a = f.point(w.a[0], w.a[1]), b = f.point(w.b[0], w.b[1])
             let dx = b.x - a.x, dy = b.y - a.y, l = max(dx * dx + dy * dy, 0.001)
             let t = min(max(((at.x - a.x) * dx + (at.y - a.y) * dy) / l, 0), 1)

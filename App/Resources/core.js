@@ -415,16 +415,17 @@ var Obmer = (function () {
       list.forEach(function (x) {
         var o = x.o, mark = KIND[o.kind] + (++cnt[o.kind]);
         if (!o.checked && o.w <= w.len) x.off = Math.max(0, Math.min(x.off, w.len - o.w));
+        var tail = w.len - x.off - o.w, ow = o.w + (!o.checked && tail > 0 && tail < 4 ? tail : 0);
         if (x.off < 0 || x.off + o.w > w.len) warn.push(mark + ' выходит за край стены ' + w.n + '.');
         else if (x.off < prev) warn.push(mark + ' накладывается на соседний проём.');
-        prev = Math.max(prev, x.off + o.w);
-        holes += o.w * o.h;
+        prev = Math.max(prev, x.off + ow);
+        holes += ow * o.h;
         ops.push({ id: o.id, mark: mark, name: KIND_NAME[o.kind], kind: o.kind, wall: w.id, wallN: w.n, off: x.off,
-                   w: o.w, h: o.h, sill: o.sill, checked: !!o.checked, hinge: o.hinge, swing: o.swing });
+                   w: ow, h: o.h, sill: o.sill, checked: !!o.checked, hinge: o.hinge, swing: o.swing });
       });
     });
     var H = num(m.height.meas) ? m.height.meas : m.height.scan;
-    ops.forEach(function (o) { if (o.sill + o.h > H + 20) warn.push(o.mark + ' выше потолка.'); });
+    ops.forEach(function (o) { if (o.sill + o.h > H + 20) warn.push(o.mark + (m.outside ? ' выше карниза.' : ' выше потолка.')); });
     var per = walls.reduce(function (s, w) { return s + w.len; }, 0);
     var S = Math.abs(areaOf(P));
     var diag = [];
@@ -479,6 +480,7 @@ var Obmer = (function () {
     var reflex = r.walls.map(function (w, q) { return cross(r.walls[(q + N - 1) % N].u, w.u) > 0.17; });
     function chain(w, stops, labels, row) {         // размерная цепочка, row = 0 или 1
       var into = (reflex[w.n - 1] || reflex[w.n % N]) && w.len > 600;   // торцы ниш — снаружи
+      if (m.outside) into = !(cross(r.walls[(w.n - 2 + N) % N].u, w.u) < -0.17 || cross(w.u, r.walls[w.n % N].u) < -0.17);
       var base = into ? -(12 + 8 * row) * S : w.t + (10 + 8 * row) * S;
       var e0 = into ? -2 * S : w.t + 2 * S, e1 = into ? base - 2 * S : base + 2 * S;
       function at(s, o) { return add(add(w.a, w.u, s), w.out, o); }
@@ -519,7 +521,7 @@ var Obmer = (function () {
         if (o.kind === 'window') {
           [0, w.t, w.t * 0.45, w.t * 0.6].forEach(function (d) { line(at(a, d), at(b, d), 'OBMER-OPEN'); });
         } else if (o.kind === 'door') {
-          var out1 = o.swing === 'out', y = out1 ? w.t : 0, sg = out1 ? 1 : -1;
+          var out1 = (o.swing === 'out') !== !!m.outside, y = out1 ? w.t : 0, sg = out1 ? 1 : -1;
           var h = o.hinge === 'end' ? b : a, f = o.hinge === 'end' ? a : b;
           line(at(h, y), at(h, y + sg * o.w), 'OBMER-OPEN', 0.35 * S);
           var c = at(h, y), v1 = sub(at(f, y), c), v2 = sub(at(h, y + sg * o.w), c);
@@ -530,7 +532,7 @@ var Obmer = (function () {
         } else {
           line(at(a, 0), at(b, 0), 'OBMER-HID'); line(at(a, w.t), at(b, w.t), 'OBMER-HID');
         }
-        if (!(o.kind === 'door' && o.swing === 'out'))
+        if (m.outside || !(o.kind === 'door' && o.swing === 'out'))
           text(add(at((a + b) / 2, w.t + 4 * S), dirOf(readable(w.u) + 90), -1.25 * S), o.mark, 2.5, readable(w.u), 'OBMER-TEXT');
         else text(add(at((a + b) / 2, -4 * S), dirOf(readable(w.u) + 90), -1.25 * S), o.mark, 2.5, readable(w.u), 'OBMER-TEXT');
       });
@@ -585,40 +587,219 @@ var Obmer = (function () {
     return b;
   }
 
-  function sheetExtras(m, r, prims) {         // заголовок, таблицы, примечания под планом
-    var S = m.scale || 50, b = bounds(prims), out = [], x = b[0], y = b[1] - 12 * S;
-    function text(X, Y, s, h, al) { out.push({ k: 't', lay: 'OBMER-TEXT', w: 0, p: [X, Y, h * S, 0], s: s, al: al || 0 }); }
-    function line(x1, y1, x2, y2, w) { out.push({ k: 'l', lay: 'OBMER-TABLE', w: w || 0, p: [x1, y1, x2, y2] }); }
-    text((b[0] + b[2]) / 2, b[3] + 8 * S, 'Обмерный план. ' + m.name, 5, 1);
-    function table(title, cols, rows) {
-      var RH = 6 * S, W = cols.reduce(function (s, c) { return s + c[1] * S; }, 0), top = y;
-      text(x, y + 2 * S, title, 3.5);
-      var all = [cols.map(function (c) { return c[0]; })].concat(rows);
-      all.forEach(function (row, i) {
-        var X = x;
-        row.forEach(function (v, j) { text(X + cols[j][1] * S / 2, top - RH * (i + 1) + 1.8 * S, String(v), 2.5, 1); X += cols[j][1] * S; });
-        line(x, top - RH * (i + 1), x + W, top - RH * (i + 1), i === 0 || i === all.length - 1 ? 0.5 * S : 0);
+  // кисть: примитивы в мм натуры, размеры знаков в мм бумаги
+  function pen(S) {
+    var out = [];
+    var P = {
+      out: out,
+      line: function (x1, y1, x2, y2, lay, w) { out.push({ k: 'l', lay: lay, w: (w || 0) * S, p: [x1, y1, x2, y2] }); },
+      poly: function (pts, lay, w) { pts.forEach(function (a, i) { var b = pts[(i + 1) % pts.length]; P.line(a[0], a[1], b[0], b[1], lay, w); }); },
+      text: function (x, y, s, h, al, lay, rot) { out.push({ k: 't', lay: lay || 'OBMER-TEXT', w: 0, p: [x, y, h * S, rot || 0], s: String(s), al: al || 0 }); },
+      // размерная цепочка: горизонтальная (vert=false) на высоте at или вертикальная на x=at
+      dims: function (stops, at, from, vert, labels) {
+        var L = 'OBMER-DIM', sg = at < from ? -1 : 1;
+        function ln(a, b, c, d, w) { if (vert) P.line(b, a, d, c, L, w); else P.line(a, b, c, d, L, w); }
+        ln(stops[0] - 2 * S, at, stops[stops.length - 1] + 2 * S, at);
+        stops.forEach(function (v, i) {
+          P.line((vert ? at : v) - S, (vert ? v : at) - S, (vert ? at : v) + S, (vert ? v : at) + S, L, 0.35);
+          ln(v, from + sg * 2 * S, v, at + sg * 2 * S);
+          if (!i) return;
+          var c = (v + stops[i - 1]) / 2, t = labels ? labels[i - 1] : String(Math.round(v - stops[i - 1]));
+          if (vert) P.text(at - S, c, t, 2.5, 1, L, 90); else P.text(c, at + S, t, 2.5, 1, L);
+        });
+      },
+      table: function (x, y, title, cols, rows) {       // возвращает низ таблицы
+        var RH = 6 * S, W = cols.reduce(function (s, c) { return s + c[1] * S; }, 0);
+        P.text(x, y + 2 * S, title, 3.5);
+        var all = [cols.map(function (c) { return c[0]; })].concat(rows), X;
+        all.forEach(function (row, i) {
+          X = x;
+          row.forEach(function (v, j) { P.text(X + cols[j][1] * S / 2, y - RH * (i + 1) + 1.8 * S, v, 2.5, 1); X += cols[j][1] * S; });
+          P.line(x, y - RH * (i + 1), x + W, y - RH * (i + 1), 'OBMER-TABLE', i === 0 || i === all.length - 1 ? 0.5 : 0);
+        });
+        var bot = y - RH * all.length;
+        P.line(x, y, x + W, y, 'OBMER-TABLE', 0.5);
+        P.line(x, y, x, bot, 'OBMER-TABLE', 0.5);
+        X = x;
+        cols.forEach(function (c) { X += c[1] * S; P.line(X, y, X, bot, 'OBMER-TABLE', 0.5); });
+        return bot;
+      }
+    };
+    return P;
+  }
+  function shift(prims, dx, dy) {
+    return prims.map(function (e) {
+      var p = e.p.slice(); p[0] += dx; p[1] += dy;
+      if (e.k === 'l') { p[2] += dx; p[3] += dy; }
+      return { k: e.k, lay: e.lay, w: e.w, p: p, s: e.s, al: e.al };
+    });
+  }
+
+  // Развёртки стен (внутри) или фасады (снаружи): смотрим на стену, начало слева.
+  function facades(m, r) {
+    var S = m.scale || 50, P = pen(S), x = 0, H = r.height;
+    r.walls.forEach(function (w) {
+      if (w.len < 300) return;
+      var ops = r.openings.filter(function (o) { return o.wall === w.id; }), st = [0];
+      P.poly([[x, 0], [x + w.len, 0], [x + w.len, H], [x, H]], 'OBMER-WALL', 0.5);
+      if (m.outside) P.line(x - 6 * S, 0, x + w.len + 6 * S, 0, 'OBMER-WALL', 0.8);
+      ops.forEach(function (o) {
+        var a = x + o.off, b = a + o.w, c = (a + b) / 2, y0 = o.sill, y1 = o.sill + o.h, mid = (y0 + y1) / 2;
+        P.poly([[a, y0], [b, y0], [b, y1], [a, y1]], 'OBMER-OPEN', 0.35);
+        P.text(c, mid + 0.8 * S, o.mark, 2.5, 1);
+        P.text(c, mid - 3.2 * S, o.w + 'x' + o.h, 1.8, 1);
+        if (o.sill > 0) P.text(c, y0 + S, 'низ ' + o.sill, 1.8, 1);
+        [o.off, o.off + o.w].forEach(function (v) { if (v > st[st.length - 1]) st.push(v); });
       });
-      var X = x, bot = top - RH * all.length;
-      line(x, top, x + W, top, 0.5 * S);
-      line(X, top, X, bot, 0.5 * S);
-      cols.forEach(function (c, j) { X += c[1] * S; line(X, top, X, bot, 0.5 * S); });
-      y = bot - 12 * S;
-    }
-    table('Показатели помещения', [['Площадь, кв.м', 28], ['Периметр, м', 25], ['Высота, мм', 25], ['Объём, куб.м', 28], ['Стены без проёмов, кв.м', 45]],
-      [[fmt(r.area, 2), fmt(r.perimeter, 2), r.height + (r.heightMeasured ? '' : '*'), fmt(r.volume, 1), fmt(r.wallArea, 1)]]);
+      if (w.len > st[st.length - 1]) st.push(w.len);
+      if (st.length > 2) P.dims(st.map(function (v) { return v + x; }), -8 * S, 0, false);
+      P.dims([x, x + w.len], (st.length > 2 ? -16 : -8) * S, 0, false, [w.len + (w.measured ? '' : '*')]);
+      P.dims([0, H], x - 8 * S, x, true, [H + (r.heightMeasured ? '' : '*')]);
+      P.text(x + w.len / 2, H + 5 * S, (m.outside ? 'Фасад, стена ' : 'Стена ') + w.n, 3.5, 1);
+      x += w.len + 24 * S;
+    });
+    return P.out;
+  }
+
+  function sheetExtras(m, r, prims) {         // заголовок, таблицы, примечания, развёртки под планом
+    var S = m.scale || 50, b = bounds(prims), P = pen(S), x = b[0], y = b[1] - 12 * S, st = r.heightMeasured ? '' : '*';
+    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, (m.outside ? 'Обмер снаружи. ' : 'Обмерный план. ') + m.name, 5, 1);
+    if (m.outside)
+      y = P.table(x, y, 'Показатели по наружному контуру', [['Площадь, кв.м', 28], ['Периметр, м', 25], ['Высота стен, мм', 30], ['Стены без проёмов, кв.м', 45]],
+        [[fmt(r.area, 2), fmt(r.perimeter, 2), r.height + st, fmt(r.wallArea, 1)]]) - 12 * S;
+    else
+      y = P.table(x, y, 'Показатели помещения', [['Площадь, кв.м', 28], ['Периметр, м', 25], ['Высота, мм', 25], ['Объём, куб.м', 28], ['Стены без проёмов, кв.м', 45]],
+        [[fmt(r.area, 2), fmt(r.perimeter, 2), r.height + st, fmt(r.volume, 1), fmt(r.wallArea, 1)]]) - 12 * S;
     if (r.openings.length)
-      table('Проёмы', [['Марка', 15], ['Стена', 15], ['Тип', 20], ['Ширина', 20], ['Высота', 20], ['Низ от пола', 26], ['Проверен', 22]],
-        r.openings.map(function (o) { return [o.mark, o.wallN, o.name, o.w, o.h, o.sill, o.checked ? 'да' : 'нет']; }));
+      y = P.table(x, y, 'Проёмы', [['Марка', 15], ['Стена', 15], ['Тип', 20], ['Ширина', 20], ['Высота', 20], [m.outside ? 'Низ от нуля' : 'Низ от пола', 26], ['Проверен', 22]],
+        r.openings.map(function (o) { return [o.mark, o.wallN, o.name, o.w, o.h, o.sill, o.checked ? 'да' : 'нет']; })) - 12 * S;
     y += 6 * S;
-    var nt = ['Размеры в мм, в чистоте по внутренним граням стен.',
+    var nt = [m.outside ? 'Размеры в мм по наружным граням стен. Ноль высот — земля у первого снятого угла.' : 'Размеры в мм, в чистоте по внутренним граням стен.',
               '* По скану iPhone, рулеткой не проверено.'];
     var unk = r.walls.filter(function (w) { return !w.tKnown; }).map(function (w) { return w.n; });
     if (unk.length) nt.push('Толщина стен ' + unk.join(', ') + ' показана условно (' + DEFAULT_T + ' мм).');
     if (r.openings.some(function (o) { return o.kind === 'door'; })) nt.push('Сторону открывания дверей проверить по месту.');
     r.warnings.forEach(function (s) { nt.push('Внимание: ' + s); });
-    nt.forEach(function (s) { text(x, y, s, 2.5); y -= 4.5 * S; });
-    return out;
+    nt.forEach(function (s) { P.text(x, y, s, 2.5); y -= 4.5 * S; });
+    var f = facades(m, r);
+    if (f.length) { var fb = bounds(f); P.out = P.out.concat(shift(f, x - fb[0], y - 8 * S - fb[3])); }
+    return P.out;
+  }
+
+  // ---------------------------------------------------------------- обмер снаружи
+  // raw: {name, ortho, points:[[x,y,z]], closing:[x,y,z]|null, eave, ridge,
+  //       items:[{id,kind,wall,off,w,h,sill}]} — метры; wall — номер стены от точки i к i+1
+  function importOutside(raw) {
+    var Q = raw.points.map(function (p) { return [p[0] * 1000, -p[2] * 1000]; }), N = Q.length, notes = [], ortho = raw.ortho !== false;
+    if (N < 3) throw new Error('Нужно отметить хотя бы три угла дома.');
+    var cum = [0], i;
+    for (i = 1; i <= N; i++) cum.push(cum[i - 1] + hyp(sub(Q[i % N], Q[i - 1])));
+    if (raw.closing) {          // невязку хода разложить по длине
+      var e = sub([raw.closing[0] * 1000, -raw.closing[2] * 1000], Q[0]), k = hyp(e);
+      Q = Q.map(function (p, n) { return add(p, e, -cum[n] / cum[N]); });
+      notes.push('Обход дома сошёлся с ошибкой ' + Math.round(k) + ' мм на ' + fmt(cum[N] / 1000, 1) + ' м, она разложена по стенам.' + (k > cum[N] * 0.01 ? ' Это много: лучше переснять или ввести размеры с рулетки.' : ''));
+    } else notes.push('Контур замкнут без возврата к первому углу: точность обхода не проверена.');
+    var sx = 0, sy = 0, V = Q.map(function (p, n) {
+      var v = sub(Q[(n + 1) % N], p), l = hyp(v), a = Math.atan2(v[1], v[0]);
+      if (l < 50) throw new Error('Углы ' + (n + 1) + ' и ' + ((n + 1) % N + 1) + ' почти совпадают. Удалите лишнюю точку.');
+      sx += l * Math.cos(4 * a); sy += l * Math.sin(4 * a);
+      return { a: a / RAD, l: l };
+    });
+    var rot = -Math.atan2(sy, sx) / RAD / 4;
+    var walls = V.map(function (v, n) {
+      var a = norm180(v.a + rot), q = Math.round(a / 90) * 90;
+      if (ortho && Math.abs(a - q) <= 3) a = norm180(q);
+      return { id: 'f' + n, angle: a, scan: v.l, meas: null, t: null, added: false };
+    });
+    var ops = (raw.items || []).filter(function (o) { return walls[o.wall]; }).map(function (o, n) {
+      return { id: String(o.id || n), wall: 'f' + o.wall, kind: o.kind, off: o.off * 1000, w: Math.round(o.w * 1000), h: Math.round(o.h * 1000),
+               sill: Math.round(o.sill * 1000), checked: false, hinge: 'start', swing: 'in' };
+    });
+    if (areaOf(Q) < 0) {        // обход против часовой: снаружи начало стены слева
+      walls.reverse().forEach(function (w) { w.angle = norm180(w.angle + 180); });
+      ops.forEach(function (o) { var w = walls.filter(function (x) { return x.id === o.wall; })[0]; o.off = w.scan - o.off - o.w; });
+    }
+    solve(walls).forEach(function (l, n) { walls[n].scan = l; });
+    ops.forEach(function (o) { o.off = Math.round(o.off); if (o.kind !== 'window' && Math.abs(o.sill) < 50) { o.h += o.sill; o.sill = 0; } });
+    var H = num(raw.eave) && raw.eave > 0.3 ? Math.round(raw.eave * 1000) : 0;
+    if (!H) { H = Math.max.apply(null, [2700].concat(ops.map(function (o) { return o.sill + o.h + 300; }))); notes.push('Высота стен не снята, принято ' + H + ' мм. Введите её вручную.'); }
+    return { v: 1, name: raw.name || 'Дом снаружи', height: { scan: H, meas: null }, scale: 100, walls: walls, openings: ops, extra: [], notes: notes,
+             outside: true, ridge: num(raw.ridge) ? Math.round(raw.ridge * 1000) : null };
+  }
+
+  // ---------------------------------------------------------------- крыша
+  // f: {kind: gable|hip|shed|flat, L, W, rise, over, scale}; конёк вдоль L, rise — от верха стен до конька
+  function roofCompute(f) {
+    var L = f.L, W = f.W, o = f.over || 0, h = f.kind === 'flat' ? 0 : f.rise, warn = [];
+    if (!(L > 0 && W > 0)) throw new Error('Введите длину и ширину дома.');
+    if (f.kind !== 'flat' && !(h > 0)) throw new Error('Введите высоту конька над верхом стен.');
+    if (f.kind === 'hip' && L < W) { var z = L; L = W; W = z; warn.push('У вальмовой крыши конёк идёт вдоль длинной стороны.'); }
+    var run = f.kind === 'shed' ? W : W / 2, a = Math.atan(h / run), c = Math.cos(a);
+    var plan = (L + 2 * o) * (W + 2 * o), raf = f.kind === 'shed' ? (W + 2 * o) / c : f.kind === 'flat' ? 0 : (W / 2 + o) / c;
+    var ridge = f.kind === 'gable' ? L + 2 * o : f.kind === 'hip' ? L - W : 0;
+    var e = W / 2 + o, hip = f.kind === 'hip' ? Math.sqrt(2 * e * e + Math.pow(e * Math.tan(a), 2)) : 0;
+    return { L: L, W: W, over: o, rise: h, kind: f.kind, angle: a / RAD, percent: h / run * 100, area: plan / c / 1e6, planArea: plan / 1e6,
+             rafter: Math.round(raf), ridge: Math.round(ridge), hip: Math.round(hip), warnings: warn };
+  }
+  var ROOF = { gable: 'двускатная', hip: 'вальмовая', shed: 'односкатная', flat: 'плоская' };
+  function roofDraw(f) {
+    var r = roofCompute(f), S = f.scale || 100, P = pen(S), o = r.over, L = r.L, W = r.W, y = W / 2;
+    P.poly([[-o, -o], [L + o, -o], [L + o, W + o], [-o, W + o]], 'OBMER-WALL', 0.5);
+    P.poly([[0, 0], [L, 0], [L, W], [0, W]], 'OBMER-HID');
+    if (r.kind === 'gable') P.line(-o, y, L + o, y, 'OBMER-WALL', 0.5);
+    if (r.kind === 'hip') {
+      P.line(y, y, L - y, y, 'OBMER-WALL', 0.5);
+      [[-o, -o, y], [-o, W + o, y], [L + o, -o, L - y], [L + o, W + o, L - y]].forEach(function (c) { P.line(c[0], c[1], c[2], y, 'OBMER-WALL', 0.5); });
+    }
+    function arrow(x, y1, y2, t) {        // стрелка по скату вниз
+      var d = y2 > y1 ? 1 : -1;
+      P.line(x, y1, x, y2, 'OBMER-OPEN'); P.line(x, y2, x - S, y2 - 3 * S * d, 'OBMER-OPEN'); P.line(x, y2, x + S, y2 - 3 * S * d, 'OBMER-OPEN');
+      P.text(x + 2 * S, (y1 + y2) / 2 - S, t, 2.5);
+    }
+    var t = fmt(r.angle, 1) + '\u00B0';
+    if (r.kind === 'gable' || r.kind === 'hip') { arrow(L / 2, y * 0.8, y * 0.2, t); arrow(L / 2, W - y * 0.8, W - y * 0.2, t); }
+    if (r.kind === 'shed') arrow(L / 2, W * 0.8, W * 0.2, t);
+    P.dims(o ? [-o, 0, L, L + o] : [0, L], -o - 10 * S, -o, false);
+    P.dims(o ? [-o, 0, W, W + o] : [0, W], -o - 10 * S, -o, true);
+    if (r.kind !== 'flat') {              // поперечный разрез справа
+      var x = L + o + 30 * S + o, k = r.rise / (r.kind === 'shed' ? W : y), q = -o * k;
+      P.line(x, 0, x + W, 0, 'OBMER-HID');
+      if (r.kind === 'shed') P.line(x - o, q, x + W + o, r.rise + o * k, 'OBMER-WALL', 0.5);
+      else { P.line(x - o, q, x + y, r.rise, 'OBMER-WALL', 0.5); P.line(x + y, r.rise, x + W + o, q, 'OBMER-WALL', 0.5); }
+      P.dims([0, r.rise], x + W + o + 10 * S, x + W + o, true);
+      P.dims([x, x + W], Math.min(q, 0) - 8 * S, Math.min(q, 0), false);
+      P.text(x + y, Math.max(r.rise, 0) + (r.kind === 'shed' ? 12 : 6) * S, 'Поперечный профиль', 3.5, 1);
+    }
+    return { r: r, prims: P.out };
+  }
+  function roofView(f) { var d = roofDraw(f), r = d.r; r.prims = d.prims; r.bounds = bounds(d.prims); return r; }
+  function roofDxf(f) {
+    var d = roofDraw(f), r = d.r, S = f.scale || 100, b = bounds(d.prims), P = pen(S), y;
+    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, 'План крыши. ' + (f.name || ''), 5, 1);
+    var rows = [['Тип', ROOF[r.kind]], ['Площадь кровли, кв.м', fmt(r.area, 1)], ['Площадь в плане, кв.м', fmt(r.planArea, 1)], ['Свес, мм', r.over]];
+    if (r.kind !== 'flat') rows.push(['Уклон', fmt(r.angle, 1) + '\u00B0 (' + fmt(r.percent, 0) + '%)'], ['Высота конька над стенами, мм', r.rise], ['Длина ската со свесом, мм', r.rafter]);
+    if (r.kind === 'gable' || r.kind === 'hip') rows.push(['Длина конька, мм', r.ridge]);
+    if (r.kind === 'hip') rows.push(['Длина диагонального ребра, мм', r.hip]);
+    y = P.table(b[0], b[1] - 14 * S, 'Показатели', [['Показатель', 65], ['Значение', 35]], rows) - 6 * S;
+    P.text(b[0], y, 'Геометрия по скатам без толщины кровли и стропил. Свес одинаковый со всех сторон, скаты вальмы одного уклона.', 2.5);
+    r.warnings.forEach(function (s) { y -= 4.5 * S; P.text(b[0], y, s, 2.5); });
+    return toDxf(d.prims.concat(P.out), S);
+  }
+
+  // ---------------------------------------------------------------- этаж: комнаты рядом и экспликация
+  function floorDxf(f) {
+    var S = f.rooms[0].scale || 50, x = 0, all = [], sum = 0, rows = [];
+    f.rooms.forEach(function (m0, i) {
+      var m = JSON.parse(JSON.stringify(m0)); m.scale = S;
+      var r = compute(m), p = draw(m, r), q = p.concat(sheetExtras(m, r, p)), b = bounds(q), t = bounds(p);
+      all = all.concat(shift(q, x - b[0], -t[3]));      // верх планов на одной линии
+      x += b[2] - b[0] + 20 * S;
+      sum += r.area; rows.push([i + 1, m.name, fmt(r.area, 2), r.height + (r.heightMeasured ? '' : '*')]);
+    });
+    rows.push(['', 'Итого', fmt(sum, 2), '']);
+    var P = pen(S), y = 40 * S + 6 * S * (rows.length + 1);
+    P.table(0, y, 'Экспликация помещений. ' + f.name, [['№', 10], ['Наименование', 60], ['Площадь, кв.м', 30], ['Высота, мм', 25]], rows);
+    return toDxf(all.concat(P.out), S);
   }
 
   // ---------------------------------------------------------------- DXF R12
@@ -695,12 +876,17 @@ var Obmer = (function () {
     return { name: 'Пример', walls: walls, items: items };
   }
 
-  function view(m) { var r = compute(m), p = draw(m, r); r.prims = p; r.bounds = bounds(p); return r; }
+  function view(m) { var r = compute(m), p = draw(m, r); r.prims = p; r.bounds = bounds(p); r.facade = facades(m, r); r.facadeBounds = r.facade.length ? bounds(r.facade) : [0, 0, 1, 1]; return r; }
   function dxf(m) { var r = compute(m), p = draw(m, r); return toDxf(p.concat(sheetExtras(m, r, p)), m.scale || 50); }
 
   return {
     importRooms: importRooms, importScan: function (raw) { return importRooms(raw)[0]; }, compute: compute, view: view, dxf: dxf, demo: demo,
+    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf,
     // строковые обёртки для Swift
+    outsideJSON: function (s) { return JSON.stringify(importOutside(JSON.parse(s))); },
+    roofJSON: function (s) { return JSON.stringify(roofView(JSON.parse(s))); },
+    roofDxfText: function (s) { return roofDxf(JSON.parse(s)); },
+    floorDxfText: function (s) { return floorDxf(JSON.parse(s)); },
     importJSON: function (s) { return JSON.stringify(importRooms(JSON.parse(s))); },
     viewJSON: function (s) { return JSON.stringify(view(JSON.parse(s))); },
     dxfText: function (s) { return dxf(JSON.parse(s)); },

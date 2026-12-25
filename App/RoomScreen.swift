@@ -25,6 +25,7 @@ struct RoomScreen: View {
     @State private var editing: Editing? = nil
     @State private var selected: String? = nil
     @State private var share: ShareFile? = nil
+    @State private var showFacade = false
 
     var body: some View {
         Group {
@@ -63,8 +64,20 @@ struct RoomScreen: View {
     @ViewBuilder
     private func content(_ model: RoomModel, _ plan: Plan) -> some View {
         VStack(spacing: 0) {
-            PlanCanvas(plan: plan, selected: selected) { id in edit(id) }
-                .containerRelativeFrame(.vertical) { h, _ in h * 0.46 }
+            Picker("Вид", selection: $showFacade) {
+                Text("План").tag(false)
+                Text(model.isOutside ? "Фасады" : "Развёртки").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(8)
+            Group {
+                if showFacade {
+                    PlanCanvas(prims: plan.facade, bounds: plan.facadeBounds)
+                } else {
+                    PlanCanvas(prims: plan.prims, bounds: plan.bounds, walls: plan.walls, selected: selected) { id in edit(id) }
+                }
+            }
+            .containerRelativeFrame(.vertical) { h, _ in h * 0.42 }
             Divider()
             List {
                 if !plan.warnings.isEmpty {
@@ -74,7 +87,7 @@ struct RoomScreen: View {
                         }
                     }
                 }
-                Section("Помещение") {
+                Section(model.isOutside ? "Дом снаружи" : "Помещение") {
                     TextField("Название", text: Binding(
                         get: { self.model?.name ?? "" },
                         set: { value in change { $0.name = value } }))
@@ -82,12 +95,19 @@ struct RoomScreen: View {
                     LabeledContent("Периметр", value: format(plan.perimeter, 2) + " м")
                     LabeledContent("Стены без проёмов", value: format(plan.wallArea, 1) + " м²")
                     Button { editing = .height } label: {
-                        row("Высота", mm(plan.height), plan.heightMeasured)
+                        row(model.isOutside ? "Высота стен" : "Высота", mm(plan.height), plan.heightMeasured)
+                    }
+                    if !model.isOutside {
+                        Picker("Этаж", selection: Binding(
+                            get: { self.model?.floor ?? 1 },
+                            set: { value in change { $0.floor = value } })) {
+                            ForEach(Floors.all, id: \.self) { Text(Floors.name($0)).tag($0) }
+                        }
                     }
                     Picker("Масштаб чертежа", selection: Binding(
                         get: { self.model?.scale ?? 50 },
                         set: { value in change { $0.scale = value } })) {
-                        ForEach([20.0, 25, 50, 100], id: \.self) { Text("1:\(Int($0))").tag($0) }
+                        ForEach([20.0, 25, 50, 100, 200], id: \.self) { Text("1:\(Int($0))").tag($0) }
                     }
                 }
                 Section {
@@ -136,7 +156,7 @@ struct RoomScreen: View {
             HeightEditor(value: model.height) { v in change { $0.height = v } }
         case .wall(let id):
             if let i = model.walls.firstIndex(where: { $0.id == id }) {
-                WallEditor(number: i + 1, wall: model.walls[i], current: plan?.walls[i].len ?? 0) { w, all in
+                WallEditor(number: i + 1, outside: model.isOutside, wall: model.walls[i], current: plan?.walls[i].len ?? 0) { w, all in
                     change { m in
                         m.walls[i] = w
                         if all { for j in m.walls.indices { m.walls[j].t = w.t } }
@@ -145,7 +165,7 @@ struct RoomScreen: View {
             }
         case .opening(let id):
             if let i = model.openings.firstIndex(where: { $0.id == id }) {
-                OpeningEditor(opening: current(model.openings[i]), walls: model.walls.map(\.id)) { result in
+                OpeningEditor(opening: current(model.openings[i]), walls: model.walls.map(\.id), outside: model.isOutside) { result in
                     change { m in
                         if let result { m.openings[i] = stored(result, in: m) } else { m.openings.remove(at: i) }
                     }

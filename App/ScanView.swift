@@ -125,6 +125,8 @@ struct ScanScreen: View {
                     .tint(Color(white: 0.25))
                     .foregroundStyle(.white)
                 Spacer()
+                TorchButton()
+                Spacer()
                 if let room {
                     Button("Построить план") { save(room) }
                         .buttonStyle(.borderedProminent)

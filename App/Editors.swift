@@ -66,6 +66,7 @@ struct HeightEditor: View {
 
 struct WallEditor: View {
     var number: Int
+    var outside = false
     @State var wall: Wall
     var current: Double
     var onSave: (Wall, Bool) -> Void
@@ -76,7 +77,7 @@ struct WallEditor: View {
             Section {
                 MMField(title: "Длина с рулетки", value: $wall.meas, prompt: "\(Int(current.rounded()))")
             } footer: {
-                Text("От угла до угла внутри комнаты. По скану \(Int(wall.scan.rounded())) мм, на плане сейчас \(Int(current.rounded())) мм. Пустое поле — вернуть размер со скана.")
+                Text((outside ? "От угла до угла снаружи." : "От угла до угла внутри комнаты.") + " По скану \(Int(wall.scan.rounded())) мм, на плане сейчас \(Int(current.rounded())) мм. Пустое поле — вернуть размер со скана.")
             }
             Section {
                 MMField(title: "Толщина стены", value: $wall.t, prompt: "200")
@@ -90,6 +91,7 @@ struct WallEditor: View {
 
 struct OpeningEditor: View {
     var walls: [String]
+    var outside: Bool
     var onSave: (Opening?) -> Void
     @State private var o: Opening
     @State private var off: Double? = nil
@@ -98,8 +100,9 @@ struct OpeningEditor: View {
     @State private var sill: Double? = nil
     @Environment(\.dismiss) private var dismiss
 
-    init(opening: Opening, walls: [String], onSave: @escaping (Opening?) -> Void) {
+    init(opening: Opening, walls: [String], outside: Bool, onSave: @escaping (Opening?) -> Void) {
         self.walls = walls
+        self.outside = outside
         self.onSave = onSave
         _o = State(initialValue: opening)
         _off = State(initialValue: opening.off)
@@ -125,7 +128,7 @@ struct OpeningEditor: View {
                 MMField(title: "Низ от пола", value: $sill)
                 Toggle("Проверено рулеткой", isOn: $o.checked)
             } footer: {
-                Text("Левый угол — если стоять внутри комнаты лицом к стене.")
+                Text(outside ? "Левый угол — если стоять на улице лицом к стене." : "Левый угол — если стоять внутри комнаты лицом к стене.")
             }
             if o.kind == .door {
                 Section("Дверь") {
@@ -134,7 +137,7 @@ struct OpeningEditor: View {
                         Text("Справа").tag("end")
                     }
                     Picker("Открывается", selection: $o.swing) {
-                        Text("В комнату").tag("in")
+                        Text(outside ? "В дом" : "В комнату").tag("in")
                         Text("Наружу").tag("out")
                     }
                 }
