@@ -1,0 +1,84 @@
+// node --test test/
+const test = require('node:test'), assert = require('node:assert');
+const O = require('../App/Resources/core.js');
+
+// Комната по углам (м, план Y вверх), поворот deg, порядок и направление стен перемешаны.
+function scan(Q, deg = 0, items = [], opt = {}) {
+  const a = deg * Math.PI / 180, T = ([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  const n = Q.length, walls = Q.map((A, i) => {
+    const B = Q[(i + 1) % n], f = i % 2, p = T(f ? B : A), q = T(f ? A : B), L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return { id: 'w' + i, c: [(p[0] + q[0]) / 2, 0, -(p[1] + q[1]) / 2], a: [(q[0] - p[0]) / L, -(q[1] - p[1]) / L], w: L, h: 2.7 };
+  });
+  const its = items.map((o, k) => {
+    const A = Q[o.wall], B = Q[(o.wall + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]), u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L];
+    const c = T([A[0] + u[0] * o.at, A[1] + u[1] * o.at]), d = T(u);
+    return { id: 'o' + k, kind: o.kind, parent: o.parent === undefined ? 'w' + o.wall : o.parent, c: [c[0], o.y, -c[1]], a: [d[0], -d[1]], w: o.w, h: o.h };
+  });
+  const order = walls.map((w, i) => [((i * 7 + 3) % 11), w]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  return { name: 'Т', walls: opt.drop === undefined ? order : order.filter(w => w.id !== 'w' + opt.drop), items: its };
+}
+const RECT = [[0, 0], [5, 0], [5, 3], [0, 3]], LSH = [[0, 0], [5, 0], [5, 2], [3, 2], [3, 4], [0, 4]];
+const byLen = (m, l) => m.walls.find(w => Math.abs(w.scan - l) < 1);
+
+test('прямоугольник: площадь, периметр, диагонали, любой поворот', () => {
+  for (const d of [0, 17, 44, 46, 90, 133, -80]) {
+    const r = O.compute(O.importScan(scan(RECT, d)));
+    assert.equal(r.area, 15); assert.equal(r.perimeter, 16); assert.equal(r.height, 2700);
+    assert.deepEqual(r.diagonals, [5831, 5831]); assert.deepEqual(r.warnings, []);
+  }
+});
+test('план не зеркальный: порядок стен для стоящего внутри сохраняется', () => {
+  // окно на стене y=0 в 1 м от x=0: лицом к этой стене (на юг) x=5 слева, до окна 5-1-0.5
+  const m = O.importScan(scan(RECT, 30, [{ wall: 0, at: 1, kind: 'window', w: 1, h: 1.4, y: 0.2 }]));
+  const r = O.compute(m), o = r.openings[0];
+  assert.equal(o.off, 3500); assert.equal(o.w, 1000); assert.equal(o.sill, 850);
+  assert.ok(r.walls[0].out[0] * 1e4 + r.walls[0].out[1] * 1e4 !== 0);
+});
+test('Г-образная: площадь и привязка проёма без parent', () => {
+  const r = O.compute(O.importScan(scan(LSH, 25, [{ wall: 4, at: 1, kind: 'door', w: 0.9, h: 2.1, y: -0.3, parent: null }])));
+  assert.equal(r.area, 16); assert.equal(r.walls.length, 6);
+  assert.equal(r.openings[0].sill, 0); assert.equal(r.openings[0].off, 1550);
+});
+test('промер: заданная длина точная, противоположная подстроилась, контур замкнут', () => {
+  const m = O.importScan(scan(RECT, 10)); byLen(m, 5000).meas = 5040;
+  const r = O.compute(m);
+  assert.deepEqual(r.walls.map(w => w.len).sort(), [3000, 3000, 5040, 5040]); assert.deepEqual(r.warnings, []);
+});
+test('Г-образная: два промера, третья стена получает разницу', () => {
+  const m = O.importScan(scan(LSH, 10)); byLen(m, 5000).meas = 5060; m.walls.filter(w => Math.abs(w.scan - 3000) < 1)[0].meas = 3010;
+  const L = O.compute(m).walls.map(w => w.len); assert.ok(L.includes(5060) && L.includes(3010) && L.includes(2050));
+});
+test('несходящиеся промеры дают предупреждение о невязке', () => {
+  const m = O.importScan(scan(RECT)); const p = m.walls.filter(w => Math.abs(w.scan - 5000) < 1); p[0].meas = 5000; p[1].meas = 5030;
+  const r = O.compute(m); assert.ok(r.warnings.some(s => /не сходятся на 15 мм/.test(s)));
+});
+test('опечатка в промере замечается', () => {
+  const m = O.importScan(scan(RECT)); byLen(m, 5000).meas = 500; assert.ok(O.compute(m).warnings.some(s => /опечатки/.test(s)));
+});
+test('пропавшая стена восстанавливается', () => {
+  const m = O.importScan(scan(RECT, 20, [], { drop: 1 })), r = O.compute(m);
+  assert.equal(r.area, 15); assert.ok(r.warnings.some(s => /незамкнут/.test(s)));
+});
+test('косая стена сохраняет угол', () => {
+  const r = O.compute(O.importScan(scan([[0, 0], [5, 0], [5, 2], [4, 3], [0, 3]], 12)));
+  assert.ok(Math.abs(r.area - 14.5) < 0.005); assert.ok(r.walls.some(w => w.len === 1414));
+});
+test('стена из двух кусков сливается; уступ без торца достраивается', () => {
+  const a = O.importScan(scan([[0, 0], [2, 0], [5, 0], [5, 3], [0, 3]], 5)); assert.equal(a.walls.length, 4);
+  const s = scan([[0, 0], [2, 0], [2, 0.12], [5, 0.12], [5, 3], [0, 3]], 5, [], { drop: 1 });
+  const b = O.importScan(s); assert.equal(b.walls.length, 6); assert.ok(Math.abs(O.compute(b).area - 14.64) < 0.002);
+});
+test('проверенный проём не сдвигается, непроверенный масштабируется', () => {
+  const m = O.importScan(scan(RECT, 0, [{ wall: 0, at: 2, kind: 'window', w: 1, h: 1.4, y: 0 }]));
+  byLen(m, 5000).meas = 5100; const x = O.compute(m).openings[0].off;
+  m.openings[0].checked = true; assert.equal(O.compute(m).openings[0].off, 2500); assert.equal(x, 2560);
+});
+test('меньше трёх стен — понятная ошибка', () => assert.throws(() => O.importScan({ walls: [] }), /трёх стен/));
+test('DXF: структура, кириллица cp1251, крайние имена', () => {
+  const m = O.importScan(O.demo()); m.name = 'Зал №1 ² 😀\nx'; const s = O.dxf(m);
+  assert.ok(/^[\x00-\x7F\u0410-\u044F\u0401\u0451\u2116]*$/.test(s));
+  const l = s.split('\r\n'); assert.equal(l.pop(), ''); assert.equal(l.length % 2, 0);
+  for (let i = 0; i < l.length; i += 2) assert.ok(/^\s*\d+$/.test(l[i]), 'строка ' + i);
+  assert.equal(l[l.length - 1], 'EOF'); assert.ok(!/NaN|undefined|null/.test(s));
+});
+test('JSON-обёртки', () => { const j = O.demoJSON(); assert.ok(JSON.parse(O.viewJSON(j)).prims.length > 50); assert.ok(O.dxfText(j).length > 1000); });

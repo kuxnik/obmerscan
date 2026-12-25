@@ -1,0 +1,188 @@
+import Foundation
+import JavaScriptCore
+
+// MARK: - Модель (те же поля, что в core.js)
+
+struct Measure: Codable, Equatable {
+    var scan: Double
+    var meas: Double?
+}
+
+struct Wall: Codable, Identifiable, Equatable {
+    var id: String
+    var angle: Double
+    var scan: Double
+    var meas: Double?
+    var t: Double?
+    var added: Bool
+}
+
+enum OpeningKind: String, Codable, CaseIterable, Identifiable {
+    case door, window, opening
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .door: return "Дверь"
+        case .window: return "Окно"
+        case .opening: return "Проём"
+        }
+    }
+}
+
+struct Opening: Codable, Identifiable, Equatable {
+    var id: String
+    var wall: String
+    var kind: OpeningKind
+    var off: Double
+    var w: Double
+    var h: Double
+    var sill: Double
+    var checked: Bool
+    var hinge: String
+    var swing: String
+}
+
+struct RoomModel: Codable, Equatable {
+    var v: Int
+    var name: String
+    var height: Measure
+    var scale: Double
+    var walls: [Wall]
+    var openings: [Opening]
+    var extra: [[Double]]
+    var notes: [String]
+}
+
+// MARK: - Результат расчёта
+
+struct Prim: Decodable {
+    var k: String       // l — линия, a — дуга, t — текст
+    var lay: String
+    var w: Double
+    var p: [Double]
+    var s: String?
+    var al: Int?
+}
+
+struct PlanWall: Decodable, Identifiable {
+    var id: String
+    var n: Int
+    var a: [Double]
+    var b: [Double]
+    var len: Double
+    var t: Double
+    var tKnown: Bool
+    var measured: Bool
+}
+
+struct PlanOpening: Decodable, Identifiable {
+    var id: String
+    var mark: String
+    var kind: OpeningKind
+    var wallN: Int
+    var off: Double
+    var w: Double
+    var h: Double
+    var sill: Double
+    var checked: Bool
+}
+
+struct Plan: Decodable {
+    var walls: [PlanWall]
+    var openings: [PlanOpening]
+    var height: Double
+    var heightMeasured: Bool
+    var area: Double
+    var perimeter: Double
+    var volume: Double
+    var wallArea: Double
+    var diagonals: [Double]
+    var warnings: [String]
+    var prims: [Prim]
+    var bounds: [Double]
+}
+
+// MARK: - Скан для передачи в ядро (метры, оси ARKit)
+
+struct ScanSurface: Codable {
+    var id: String
+    var kind: String?
+    var parent: String?
+    var c: [Double]
+    var a: [Double]
+    var w: Double
+    var h: Double
+    var curved: Bool?
+}
+
+struct ScanInput: Codable {
+    var name: String
+    var walls: [ScanSurface]
+    var items: [ScanSurface]
+}
+
+struct CoreError: LocalizedError {
+    var text: String
+    var errorDescription: String? { text }
+}
+
+/// Обёртка над core.js. Используется только с главного потока.
+final class Core {
+    static let shared = Core()
+    private let context: JSContext
+    private let object: JSValue
+    private var lastError: String?
+
+    private init() {
+        guard let ctx = JSContext(),
+              let url = Bundle.main.url(forResource: "core", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else {
+            fatalError("core.js не найден")
+        }
+        context = ctx
+        ctx.evaluateScript(source)
+        object = ctx.objectForKeyedSubscript("Obmer")
+        ctx.exceptionHandler = { [weak self] _, error in
+            self?.lastError = error?.objectForKeyedSubscript("message")?.toString() ?? error?.toString()
+        }
+    }
+
+    private func call(_ name: String, _ args: [Any]) throws -> String {
+        lastError = nil
+        let result = object.invokeMethod(name, withArguments: args)
+        if let text = lastError { throw CoreError(text: text) }
+        guard let result, result.isString, let string = result.toString() else {
+            throw CoreError(text: "Ошибка расчёта")
+        }
+        return string
+    }
+
+    private func json<T: Encodable>(_ value: T) throws -> String {
+        String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T {
+        try JSONDecoder().decode(type, from: Data(text.utf8))
+    }
+
+    func model(from scan: ScanInput) throws -> RoomModel {
+        try decode(RoomModel.self, call("importJSON", [json(scan)]))
+    }
+
+    func demo() throws -> RoomModel {
+        try decode(RoomModel.self, call("demoJSON", []))
+    }
+
+    func plan(_ model: RoomModel) throws -> Plan {
+        try decode(Plan.self, call("viewJSON", [json(model)]))
+    }
+
+    /// DXF R12 в кодировке Windows-1251, как её ждёт ZWCAD.
+    func dxf(_ model: RoomModel) throws -> Data {
+        let text = try call("dxfText", [json(model)])
+        guard let data = text.data(using: .windowsCP1251, allowLossyConversion: true) else {
+            throw CoreError(text: "Не удалось записать DXF")
+        }
+        return data
+    }
+}

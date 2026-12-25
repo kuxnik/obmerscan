@@ -1,0 +1,61 @@
+name: Сборка IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Тесты геометрии и DXF
+        run: node --test test/core.test.js
+
+  ios:
+    needs: tests
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Создать проект Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -version
+
+      - name: Сборка под iPhone (без подписи)
+        run: |
+          set -o pipefail
+          xcodebuild -project ObmerScan.xcodeproj -scheme ObmerScan -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO build \
+            | tee build.log | grep -E "error:|warning:|BUILD" 
+
+      - name: Упаковать IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/ObmerScan.app Payload/
+          test -f Payload/ObmerScan.app/core.js
+          zip -qry ObmerScan.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ObmerScan
+          path: |
+            ObmerScan.ipa
+            build.log
+
+      - name: Релиз
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Обмер — сборка ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: ObmerScan.ipa
