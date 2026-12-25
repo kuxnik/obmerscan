@@ -195,6 +195,46 @@ final class Store: ObservableObject {
         return try? JSONDecoder().decode(ScanInput.self, from: data)
     }
 
+    /// Комнаты, снятые одним сканом с этой (вместе с ней самой).
+    private func siblings(_ id: String, _ object: String) -> [String] {
+        func raw(_ id: String) -> Data? { try? Data(contentsOf: folder(id).appendingPathComponent("scan.json")) }
+        guard let mine = raw(id) else { return [] }
+        return rooms.filter { $0.object == object && !$0.outside && raw($0.id) == mine }.map(\.id)
+    }
+
+    /// Строит планы из скана заново на месте старых. Возвращает, сколько комнат стало.
+    @discardableResult
+    func refresh(_ room: RoomFile) throws -> Int {
+        guard let scan = scan(room.id) else { throw CoreError(text: "У комнаты «\(room.name)» нет исходного скана.") }
+        let old = siblings(room.id, room.object)
+        let models = try Core.shared.models(from: scan, old: old.map { try load($0) })
+        for var model in models {
+            if let id = model.rid, old.contains(id) {
+                try save(model, id: id)
+            } else {
+                model.object = room.object
+                model.floor = room.floor
+                _ = try createOne(model, scan: scan, usdz: usdz(room.id))
+            }
+        }
+        let kept = Set(models.compactMap(\.rid))
+        for id in old where !kept.contains(id) { try? fm.removeItem(at: folder(id)) }
+        reload()
+        return models.count
+    }
+
+    /// Обновить все сканы этажа.
+    func refreshFloor(_ object: ObjectInfo, floor: Int) throws -> Int {
+        var done: Set<String> = [], count = 0
+        for room in rooms where room.object == object.id && !room.outside && room.floor == floor {
+            guard !done.contains(room.id), scan(room.id) != nil else { continue }
+            done.formUnion(siblings(room.id, object.id))
+            count += try refresh(room)
+        }
+        if count == 0 { throw CoreError(text: "На этом этаже нет комнат с исходным сканом.") }
+        return count
+    }
+
     func usdz(_ id: String) -> URL? {
         let url = folder(id).appendingPathComponent("scan.usdz")
         return fm.fileExists(atPath: url.path) ? url : nil

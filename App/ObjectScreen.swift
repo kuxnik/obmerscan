@@ -114,6 +114,12 @@ struct ObjectScreen: View {
                         Spacer()
                         Menu("Общий план") {
                             Button("Собрать комнаты", systemImage: "square.split.2x2") { building = FloorID(id: n) }
+                            Button("Обновить из сканов", systemImage: "arrow.clockwise") {
+                                attempt {
+                                    let count = try store.refreshFloor(object, floor: n)
+                                    info = "Комнат из сканов: \(count). Промеры, имена и стыковки сохранены."
+                                }
+                            }
                             Button("DXF одним чертежом", systemImage: "square.and.arrow.up") {
                                 attempt { share = ShareFile(url: try store.exportFloor(object, floor: n)) }
                             }
@@ -207,8 +213,10 @@ struct ObjectScreen: View {
     }
 
     private func rebuild(_ room: RoomFile) {
-        guard let scan = store.scan(room.id) else { error = "У этой комнаты нет исходного скана."; return }
-        add(scan, usdz: store.usdz(room.id), floor: room.floor)
+        attempt {
+            let n = try store.refresh(room)
+            info = "Комнат из этого скана: \(n). Промеры, имена и стыковки сохранены."
+        }
     }
 
     private func add(_ scan: ScanInput, usdz: URL?, floor: Int) {

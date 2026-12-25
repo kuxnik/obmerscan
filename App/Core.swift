@@ -272,6 +272,11 @@ struct Scene3D: Decodable {
     var groups: [Group]
 }
 
+struct CarryInput: Codable {
+    var scan: ScanInput
+    var old: [RoomModel]
+}
+
 struct CoreError: LocalizedError {
     var text: String
     var errorDescription: String? { text }
@@ -319,6 +324,11 @@ final class Core {
     /// Один скан может дать несколько комнат.
     func models(from scan: ScanInput) throws -> [RoomModel] {
         try decode([RoomModel].self, call("importJSON", [json(scan)]))
+    }
+
+    /// Комнаты заново из скана; промеры, имена и стыковки берутся из старых.
+    func models(from scan: ScanInput, old: [RoomModel]) throws -> [RoomModel] {
+        try decode([RoomModel].self, call("carryJSON", [json(CarryInput(scan: scan, old: old))]))
     }
 
     func demo() throws -> RoomModel {

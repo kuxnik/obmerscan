@@ -7,6 +7,7 @@ var Obmer = (function () {
   'use strict';
   var RAD = Math.PI / 180;
   var DEFAULT_T = 200;          // условная толщина стены на чертеже, если не задана
+  var WIDE = 1600;              // дверь шире — раздвижная или остекление, створка не рисуется
   var KIND = { door: 'Д', window: 'О', opening: 'П' };
   var KIND_NAME = { door: 'Дверь', window: 'Окно', opening: 'Проём' };
 
@@ -70,11 +71,14 @@ var Obmer = (function () {
     });
     links.forEach(function (l) { segs.push({ w: -1, a: l[0], b: l[1] }); });
 
+    var ADD = [];
+    function graph(segs) {
     var nodes = [];
     function node(p) {
       for (var i = 0; i < nodes.length; i++) if (hyp(sub(nodes[i], p)) < NODE) return i;
       return nodes.push(p) - 1;
     }
+    segs = segs.map(function (g) { return { w: g.w, a: g.a, b: g.b }; });
     segs.forEach(function (g) { g.na = node(g.a); g.nb = node(g.b); });
     // разрезать стены в местах примыкания и пересечения
     segs.slice().forEach(function (g, i) {
@@ -103,6 +107,18 @@ var Obmer = (function () {
       }
     });
     function wallOf(p, q) { return E[Math.min(p, q) + '-' + Math.max(p, q)]; }
+    var dang = [];                            // свободные концы стен
+    out.forEach(function (l, n) { if (l.length === 1) { var v = sub(nodes[n], nodes[l[0]]), z = hyp(v); if (z > 50) dang.push({ p: nodes[n], u: [v[0] / z, v[1] / z] }); } });
+    out.forEach(function (l, n) {             // углы: стену можно продолжить за угол
+      if (l.length < 2) return;
+      l.forEach(function (m) {
+        var v = sub(nodes[n], nodes[m]), z = hyp(v);
+        if (z < 200) return;
+        v = [v[0] / z, v[1] / z];
+        if (l.some(function (q) { var y = sub(nodes[q], nodes[n]), t = hyp(y); return t > 1 && dot(v, y) / t > 0.95; })) return;
+        dang.push({ p: nodes[n], u: v, soft: true });
+      });
+    });
     for (var again = true; again;) {          // отбросить висячие куски
       again = false;
       out.forEach(function (l, n) {
@@ -123,11 +139,90 @@ var Obmer = (function () {
           var o = out[q], nx = o[(o.indexOf(p) + o.length - 1) % o.length];
           p = q; q = nx;
         }
-        var ar = areaOf(f.map(function (e) { return nodes[e[0]]; }));
-        if (ar > 0) faces.push({ e: f, area: ar });
+        var pts = f.map(function (e) { return nodes[e[0]]; }), ar = areaOf(pts), cx = 0, cy = 0;
+        pts.forEach(function (q, n) { var z = pts[(n + 1) % pts.length], k = cross(q, z); cx += (q[0] + z[0]) * k; cy += (q[1] + z[1]) * k; });
+        if (ar > 0) faces.push({ e: f, area: ar, cx: cx / 6 / ar, cy: cy / 6 / ar });
       });
     });
-    var big = faces.filter(function (f) { return f.area >= 1e6; }), drop = {};
+    return { nodes: nodes, faces: faces, dang: dang, wallOf: wallOf, big: faces.filter(function (f) { return f.area >= 1e6; }) };
+    }
+
+    var G = graph(segs);
+    // Комната, у которой сканер не увидел кусок стены (часто коридор): соединить свободные концы
+    // самой короткой достройкой, которая даёт новый контур и не трогает уже найденные.
+    for (var round = 0; round < 4; round++) {
+      var better = close(G, segs, false) || close(G, segs, true);     // сначала по свободным концам, потом через углы
+      if (!better) break;
+      better.add.forEach(function (e) {
+        var v = sub(e[1], e[0]), l = hyp(v), h = W[0];
+        ADD.push(l);
+        W.push({ id: 'add' + W.length, ids: [], c: add(e[0], v, 0.5), ang: Math.atan2(v[1], v[0]) / RAD, len: l, h: h.h, y: h.y, added: true });
+        segs.push({ w: W.length - 1, a: e[0], b: e[1] });
+      });
+      G = graph(segs);
+    }
+    function close(G, segs, soft) {
+      var D = G.dang.filter(function (d) { return !d.soft; }).slice(0, 14).concat(soft ? G.dang.filter(function (d) { return d.soft; }).slice(0, 60) : []), c = [], FAR = 3000, busy = {};
+      G.big.forEach(function (f) { f.e.forEach(function (e) { busy[G.wallOf(e[0], e[1])] = 1; }); });
+      D.forEach(function (d, i) {
+        var hit = null;
+        segs.forEach(function (g) {           // продолжить стену до ближайшей преграды
+          var v = sub(g.b, g.a), l = hyp(v), X = l > 1 ? meet(d.p, d.u, g.a, v) : null;
+          if (!X) return;
+          var t = dot(sub(X, d.p), d.u), k = dot(sub(X, g.a), v) / l;
+          if (t > 80 && t < FAR && k > -NODE && k < l + NODE && (!hit || t < hit.t)) hit = { t: t, X: X };
+        });
+        if (hit) c.push({ e: [[d.p, hit.X]], l: hit.t });
+        D.forEach(function (q, j) {
+          if (j <= i || (d.soft && q.soft)) return;
+          var gap = hyp(sub(q.p, d.p));
+          if (gap > 80 && gap < FAR) c.push({ e: [[d.p, q.p]], l: gap });
+          var X = Math.abs(cross(d.u, q.u)) > 0.3 ? meet(d.p, d.u, q.p, q.u) : null;      // недостающий угол
+          if (X) {
+            var a = dot(sub(X, d.p), d.u), b = dot(sub(X, q.p), q.u);
+            if (a > 80 && b > 80 && a < FAR && b < FAR) c.push({ e: [[d.p, X], [q.p, X]], l: a + b });
+          }
+        });
+      });
+      var best = null;
+      c.sort(function (x, y) { return x.l - y.l; });
+      c = c.slice(0, 40);
+      var tries = c.map(function (x) { return { e: x.e, l: x.l }; });
+      c.forEach(function (x, i) { c.forEach(function (y, j) { if (j > i && x.l + y.l < 4500) tries.push({ e: x.e.concat(y.e), l: x.l + y.l }); }); });
+      tries.sort(function (x, y) { return x.l - y.l; });
+      for (var i = 0; i < tries.length && i < 500; i++) {
+        var T = graph(segs.concat(tries[i].e.map(function (e) { return { w: 1e6, a: e[0], b: e[1] }; })));
+        if (T.big.length <= G.big.length) continue;
+        var kept = G.big.every(function (f) { return T.big.some(function (q) { return Math.abs(q.area - f.area) < 0.02 * f.area && Math.abs(q.cx - f.cx) + Math.abs(q.cy - f.cy) < 100; }); });
+        if (!kept) continue;
+        var fresh = T.big.filter(function (f) { return f.e.some(function (e) { return T.wallOf(e[0], e[1]) === 1e6; }); });
+        var ok = fresh.length && fresh.every(function (f) {
+          var per = 0, mine = 0, own = 0, door = false;
+          f.e.forEach(function (e) {
+            var a = T.nodes[e[0]], v = sub(T.nodes[e[1]], a), l = hyp(v), w = T.wallOf(e[0], e[1]);
+            per += l;
+            if (w === 1e6) { mine += l; return; }
+            if (w >= 0 && !busy[w]) own += l;
+            door = door || items.some(function (it) {      // в комнату должна вести дверь
+              if (it.kind === 'window' || w < 0 || it.parent !== W[w].id || !it.at) return false;
+              var t = dot(sub(it.at, a), v) / l;
+              return t > 0 && t < l;
+            });
+          });
+          return f.area < 60e6 && mine < 0.4 * per && (door || own > 2000);   // иначе это уступ фасада, а не комната
+        });
+        if (!ok) continue;
+        // лучше та достройка, что пускает в дело больше увиденных, но не замкнутых стен
+        var use = 0, had = {};
+        T.big.forEach(function (f) { f.e.forEach(function (e) {
+          var w = T.wallOf(e[0], e[1]), id = Math.min(e[0], e[1]) + '-' + Math.max(e[0], e[1]);
+          if (w >= 0 && w < 1e6 && !busy[w] && !had[id]) { had[id] = 1; use += hyp(sub(T.nodes[e[0]], T.nodes[e[1]])); }
+        }); });
+        if (!best || tries[i].l - use < best.score) best = { score: tries[i].l - use, add: tries[i].e };
+      }
+      return best;
+    }
+    var nodes = G.nodes, faces = G.faces, wallOf = G.wallOf, big = G.big, drop = {};
     // ниша: малый контур, открытый в комнату широким проёмом, присоединяется к ней
     faces.filter(function (f) { return f.area < 1e6; }).forEach(function (f) {
       for (var i = 0; i < f.e.length; i++) {
@@ -159,11 +254,11 @@ var Obmer = (function () {
       return { drop: f.drop || {}, chain: ch.map(function (x) {
         var w = W[x.w], u = dirOf(w.ang), v = sub(x.b, x.a), fw = dot(u, v) >= 0;
         var mid = [(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2];
-        return { id: w.id, ids: [w.id], c: add(w.c, u, dot(sub(mid, w.c), u)), ang: fw ? w.ang : norm180(w.ang + 180), len: Math.abs(dot(u, v)) };
+        return { id: w.id, ids: [w.id], added: w.added, c: add(w.c, u, dot(sub(mid, w.c), u)), ang: fw ? w.ang : norm180(w.ang + 180), len: Math.abs(dot(u, v)) };
       }) };
     }).filter(function (x) { return x.chain.length >= 3; });
     var loose = 0;
-    W.forEach(function (w, i) { if (!used[i]) loose += w.len; });
+    W.forEach(function (w, i) { if (!used[i] && !w.added) loose += w.len; });
     return { rooms: rooms, loose: loose };
   }
 
@@ -254,10 +349,13 @@ var Obmer = (function () {
       return hit.length === 1 ? LABEL[hit[0].label] : null;
     }
 
-    var faces = findRooms(W, ends, raw.items || []), rooms, seen = {};
+    var faces = findRooms(W, ends, (raw.items || []).map(function (it) { return { id: it.id, kind: it.kind, parent: it.parent, w: it.w, at: turn([it.c[0] * 1000, -it.c[2] * 1000]) }; })), rooms, seen = {};
     if (faces.rooms.length) {
-      if (faces.loose > 3000) notes.push('Часть стен не замкнулась в комнаты и на план не попала. Если комнаты не хватает, снимите её отдельно.');
-      rooms = faces.rooms.map(function (f) { return build(f.chain, [], f.drop, []); });
+      if (faces.loose > 3000) notes.push('Стены на ' + fmt(faces.loose / 1000, 1) + ' м не замкнулись в комнату и на план не попали. Если комнаты не хватает, снимите её отдельно и пристыкуйте по двери.');
+      rooms = faces.rooms.map(function (f) {
+        var got = f.chain.filter(function (w) { return w.added; }).reduce(function (t, w) { return t + w.len; }, 0);
+        return build(f.chain, [], f.drop, got ? ['Сканер не увидел ' + fmt(got / 1000, 2) + ' м стен этой комнаты, участок достроен. Проверьте его по месту.'] : []);
+      });
     } else {
       var one = chainWalls();
       rooms = [build(one.chain, one.extra, {}, one.extra.length ?
@@ -364,6 +462,32 @@ var Obmer = (function () {
                extra: extra.map(function (w) { var e = ends(w); return sub(e[0], o).concat(sub(e[1], o)); }),
                notes: notes, pos: { scan: scanKey, x: o[0], y: o[1] } } };
     }
+  }
+
+  // Новые комнаты из того же скана наследуют имена, промеры, толщины и стыковки старых (стены узнаются по id).
+  function carry(fresh, old) {
+    function ids(m) { var o = {}; m.walls.forEach(function (w) { o[w.id] = w; }); return o; }
+    var free = old.slice();
+    return fresh.map(function (m) {
+      var mine = ids(m), best = null;
+      free.forEach(function (q) { var n = q.walls.filter(function (w) { return mine[w.id]; }).length; if (n >= 2 && (!best || n > best.n)) best = { n: n, q: q }; });
+      if (!best) return m;
+      var q = best.q, was = ids(q);
+      free.splice(free.indexOf(q), 1);
+      m.rid = q.rid; m.object = q.object; m.floor = q.floor; m.scale = q.scale; m.joins = q.joins;
+      if (!/^Комната \d+(-\d+)?$/.test(q.name)) m.name = q.name;
+      m.height.meas = q.height.meas;
+      m.walls.forEach(function (w) {
+        var o = was[w.id];
+        if (!o) return;
+        w.t = o.t;
+        if (num(o.meas) && Math.abs(o.scan - w.scan) < 50) w.meas = o.meas;
+      });
+      var here = {};
+      m.openings = m.openings.map(function (o) { here[o.id] = 1; var z = q.openings.filter(function (x) { return x.id === o.id && x.wall === o.wall; })[0]; return z || o; });
+      q.openings.forEach(function (o) { if (!here[o.id] && mine[o.wall] && /^[0-9A-F-]{36}$/.test(o.id) && o.checked) m.openings.push(o); });
+      return m;
+    });
   }
 
   // ---------------------------------------------------------------- уравнивание
@@ -525,7 +649,7 @@ var Obmer = (function () {
       // заполнение проёмов
       ops.forEach(function (o) {
         var a = o.off, b = o.off + o.w;
-        if (o.kind === 'window') {
+        if (o.kind === 'window' || (o.kind === 'door' && o.w > WIDE)) {
           [0, w.t, w.t * 0.45, w.t * 0.6].forEach(function (d) { line(at(a, d), at(b, d), 'OBMER-OPEN'); });
         } else if (o.kind === 'door') {
           var out1 = (o.swing === 'out') !== !!m.outside, y = out1 ? w.t : 0, sg = out1 ? 1 : -1;
@@ -963,7 +1087,7 @@ var Obmer = (function () {
           ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-WALL', 0.5); ln(at(q.b0, w.t), at(q.b1, w.t), 'OBMER-WALL', 0.5);
           if (q.first === false) ln(at(q.a0, 0), at(q.a0, w.t), 'OBMER-WALL', 0.5);
           if (q.last === false) ln(at(q.a1, 0), at(q.a1, w.t), 'OBMER-WALL', 0.5);
-        } else if (q.kind === 'window') [0, 0.42, 0.58, 1].forEach(function (d) { ln(at(q.a0, w.t * d), at(q.a1, w.t * d), 'OBMER-OPEN'); });
+        } else if (q.kind === 'window' || (q.kind === 'door' && q.a1 - q.a0 > WIDE)) [0, 0.42, 0.58, 1].forEach(function (d) { ln(at(q.a0, w.t * d), at(q.a1, w.t * d), 'OBMER-OPEN'); });
         else {
           ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-HID'); ln(at(q.a0, w.t), at(q.a1, w.t), 'OBMER-HID');
         }
@@ -974,7 +1098,7 @@ var Obmer = (function () {
       var rot = readable(w.u), up = dirOf(rot + 90);
       w.ops.forEach(function (o) {
         var c = add(at(o.off + o.w / 2, w.t / 2), up, -0.9 * S);
-        if (o.kind === 'door') {
+        if (o.kind === 'door' && o.w <= WIDE) {
           var ex = o.swing === 'out', y = ex ? w.t : 0, sg = ex ? 1 : -1, h = o.hinge === 'end' ? o.off + o.w : o.off, f = o.hinge === 'end' ? o.off : o.off + o.w;
           var C = at(h, y), v1 = sub(at(f, y), C), v2 = sub(at(h, y + sg * o.w), C), a1 = Math.atan2(v1[1], v1[0]) / RAD, a2 = Math.atan2(v2[1], v2[0]) / RAD, z;
           if (cross(v1, v2) < 0) { z = a1; a1 = a2; a2 = z; }
@@ -986,10 +1110,15 @@ var Obmer = (function () {
     });
     g.rooms.forEach(function (r) {
       var c = labelPoint(r.poly), t = fmt(r.area, 2), done = [];
-      P.text(c[0], c[1] + 2.5 * S, r.name, 3.5, 1);
-      P.text(c[0], c[1] - 2.5 * S, t, 3, 1);
-      P.line(c[0] - t.length * S, c[1] - 3.3 * S, c[0] + t.length * S, c[1] - 3.3 * S, 'OBMER-TEXT');
-      P.text(c[0], c[1] - 6.8 * S, 'h=' + r.h + (r.hKnown ? '' : '*'), 2, 1);
+      var xs = r.poly.map(function (p) { return p[0]; }), ys = r.poly.map(function (p) { return p[1]; });
+      var bw = Math.max.apply(null, xs) - Math.min.apply(null, xs), bh = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+      var side = 1e18;
+      r.poly.forEach(function (p, n) { side = Math.min(side, segDist(c, p, r.poly[(n + 1) % r.poly.length])); });
+      var tall = bh > 1.3 * bw && side * 2 / S < r.name.length * 2.1, k = side * 2 / S < 24 ? 0.7 : 1, rot = tall ? 90 : 0;
+      function put(dy, s, h) { P.text(c[0] - (tall ? dy * k * S : 0), c[1] + (tall ? 0 : dy * k * S), s, h * k, 1, 'OBMER-TEXT', rot, tall ? bh / S - 4 : Math.max(side * 2 / S, 10)); }
+      put(2.5, r.name, 3.5); put(-2.5, t, 3); put(-6.8, 'h=' + r.h + (r.hKnown ? '' : '*'), 2);
+      var lw = t.length * k * S, ly = -3.3 * k * S;
+      if (tall) P.line(c[0] - ly, c[1] - lw, c[0] - ly, c[1] + lw, 'OBMER-TEXT'); else P.line(c[0] - lw, c[1] + ly, c[0] + lw, c[1] + ly, 'OBMER-TEXT');
       // размеры внутри комнаты: цепочка проёмов ближе к стене, полная длина дальше; равные стены не повторяются
       r.walls.slice().sort(function (x, y) { return y.ops.length - x.ops.length; }).forEach(function (w) {
         if (w.len < 250) return;
@@ -998,7 +1127,7 @@ var Obmer = (function () {
         if (w.len > st[st.length - 1]) st.push(w.len);
         var row = 4;
         if (st.length > 2) { run(w, st, null, row); row += 4.5; }
-        if (done.some(function (d) { return Math.abs(dot(d.u, w.u)) > 0.99 && Math.abs(d.len - w.len) <= 3; })) return;
+        if (done.some(function (d) { return Math.abs(dot(d.u, w.u)) > 0.99 && Math.abs(d.len - w.len) <= (w.len < 600 ? 40 : 3); })) return;
         done.push(w);
         run(w, [0, w.len], [w.len + (w.measured ? '' : '*')], row);
       });
@@ -1291,6 +1420,7 @@ var Obmer = (function () {
         return inside(Q, p) && Q.every(function (q, n) { return segDist(p, q, Q[(n + 1) % Q.length]) > 100; });
       });
     }
+    rooms.forEach(function (R) { (R.m.notes || []).forEach(function (x) { if (/не замкнулись|не увидел/.test(x)) warn.push(R.m.name + ': ' + x); }); });
     var gap = 0;                              // несостыкованное — в ряд, через 2 м
     clusters.forEach(function (c) {
       var x0 = 1e18, x1 = -1e18, y0 = 1e18;
@@ -1474,6 +1604,7 @@ var Obmer = (function () {
     pdfJSON: function (s) { return JSON.stringify(pdfPages(JSON.parse(s))); },
     sceneJSON: function (s) { return JSON.stringify(scene(JSON.parse(s))); },
     iconJSON: function (s) { return JSON.stringify(icon(JSON.parse(s))); },
+    carry: carry, carryJSON: function (s) { var x = JSON.parse(s); return JSON.stringify(carry(importRooms(x.scan), x.old)); },
     ifcText: function (s) { return ifc(JSON.parse(s)); },
     // строковые обёртки для Swift
     outsideJSON: function (s) { return JSON.stringify(importOutside(JSON.parse(s))); },

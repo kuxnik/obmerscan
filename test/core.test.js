@@ -222,3 +222,34 @@ test('PDF по запросу: сначала один лист этажа, ос
   assert.equal(n({ floor: true }), 1); assert.equal(n({ floor: true, rooms: ['r1'] }), 2); assert.ok(n({ floor: true, rooms: ['r1'], walls: ['r1'] }) >= 3);
   assert.throws(() => n({}), /не выбрано/);
 });
+
+// Квартира с коридором между комнатами; miss — какие стены сканер не увидел.
+function hall(miss = [], deg = 7) {
+  const a = deg * Math.PI / 180, T = ([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  const L = { k1: [[0, 0], [4, 0]], k2: [[4, 0], [4, 3]], k3: [[4, 3], [0, 3]], k4: [[0, 3], [0, 0]], r1: [[5.6, 0], [9, 0]], r2: [[9, 0], [9, 3]], r3: [[9, 3], [5.6, 3]], r4: [[5.6, 3], [5.6, 0]],
+    h1: [[4, 3], [4, 4.5]], h2: [[4, 4.5], [5.6, 4.5]], h3: [[5.6, 4.5], [5.6, 3]], h4: [[4, 0], [5.6, 0]] };
+  return { name: 'К', items: [], walls: Object.entries(L).filter(([k]) => !miss.includes(k)).map(([id, [p, q]]) => { const A = T(p), B = T(q), l = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    return { id, c: [(A[0] + B[0]) / 2, 0, -(A[1] + B[1]) / 2], a: [(B[0] - A[0]) / l, -(B[1] - A[1]) / l], w: l, h: 2.5 }; }) };
+}
+test('коридор с невидимой стеной не пропадает', () => {
+  for (const miss of [[], ['h4'], ['h2'], ['h1'], ['h3'], ['h2', 'h4'], ['h2', 'h3']]) {
+    const m = O.importRooms(hall(miss)), S = m.map(x => O.compute(x).area).sort((x, y) => x - y);
+    assert.equal(m.length, 3, miss.join() + ': ' + S); assert.ok(Math.abs(S[0] - 7.2) < 0.05 || miss.length > 1, miss + ' ' + S); assert.ok(Math.abs(S[1] - 10.2) < 0.05 && Math.abs(S[2] - 12) < 0.05);
+    const w = O.assemble(m).warnings; assert.equal(w.some(x => /не увидел/.test(x)), miss.length > 0, miss + JSON.stringify(w));
+  }
+});
+test('пересборка из скана сохраняет промеры, имя и стыковки', () => {
+  const s = hall(['h4']), old = O.importRooms(s).filter(m => O.compute(m).area > 9); old.forEach((m, i) => { m.rid = 'x' + i; });
+  old[0].name = 'Детская'; old[0].walls[1].meas = Math.round(old[0].walls[1].scan) + 7; old[0].walls[1].t = 120; old[0].joins = [{ own: 'a', to: 'b', other: 'c' }];
+  const f = O.carry(O.importRooms(s), old); assert.equal(f.length, 3);
+  const d = f.find(m => m.rid === 'x0'); assert.equal(d.name, 'Детская'); assert.equal(d.walls[1].meas, old[0].walls[1].meas); assert.equal(d.walls[1].t, 120); assert.equal(d.joins.length, 1);
+  assert.equal(f.filter(m => !m.rid).length, 1);
+});
+
+test('уступ фасада не становится комнатой, а с дверью становится', () => {
+  const s = hall(['h1', 'h2', 'h3', 'h4']); s.walls.push(...hall().walls.filter(w => w.id === 'h2').map(w => ({ ...w, id: 'x' })));
+  s.walls = s.walls.filter(w => w.id !== 'x'); const back = hall(['h1', 'h2', 'h3']).walls.find(w => w.id === 'h4');
+  s.walls.push(back); assert.equal(O.importRooms(s).length, 2);          // двор-колодец между комнатами: только стена 1,6 м
+  const k2 = s.walls.find(w => w.id === 'k2'); s.items.push({ id: 'd', kind: 'door', parent: 'k2', c: [k2.c[0], -0.2, k2.c[2]], a: k2.a, w: 0.8, h: 2.1 });
+  assert.equal(O.importRooms(s).length, 3);
+});
