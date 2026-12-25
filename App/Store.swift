@@ -144,7 +144,9 @@ final class Store: ObservableObject {
     // MARK: обмеры
 
     func load(_ id: String) throws -> RoomModel {
-        try JSONDecoder().decode(RoomModel.self, from: Data(contentsOf: modelURL(id)))
+        var model = try JSONDecoder().decode(RoomModel.self, from: Data(contentsOf: modelURL(id)))
+        model.rid = id
+        return model
     }
 
     func save(_ model: RoomModel, id: String) throws {
@@ -225,16 +227,31 @@ final class Store: ObservableObject {
     }
 
     /// Все комнаты объекта по этажам одной моделью для ArchiCAD.
+    func floorPlan(_ object: ObjectInfo, floor: Int) throws -> FloorPlan {
+        let list = rooms.filter { $0.object == object.id && !$0.outside && $0.floor == floor }
+        return try Core.shared.floor(FloorSheet(name: Floors.name(floor), rooms: try list.map { try load($0.id) }))
+    }
+
+    func change(_ id: String, _ body: (inout RoomModel) -> Void) throws {
+        var model = try load(id)
+        body(&model)
+        try save(model, id: id)
+        reload()
+    }
+
     func exportIFC(_ object: ObjectInfo) throws -> URL {
         return try write(Core.shared.ifc(BuildingSheet(name: object.name, floors: try building(object).floors)), name: object.name, ext: "ifc", to: root)
     }
 
-    func exportPDF(_ object: ObjectInfo) throws -> URL {
-        try write(PdfWriter.data(Core.shared.pages(building(object))), name: object.name, ext: "pdf", to: root)
+    func exportPDF(_ object: ObjectInfo, pick: PdfPick) throws -> URL {
+        var file = try building(object)
+        file.pick = pick
+        return try write(PdfWriter.data(Core.shared.pages(file)), name: object.name, ext: "pdf", to: root)
     }
 
-    func exportPDF(_ model: RoomModel, id: String) throws -> URL {
+    func exportPDF(_ model: RoomModel, id: String, sides: Bool) throws -> URL {
         var file = Self.single(model)
+        file.pick = PdfPick(floor: false, rooms: [id], walls: sides ? [id] : [], outside: true, facades: sides)
         file.name = objects.first { $0.id == model.object }?.name ?? model.name
         let date = DateFormatter()
         date.dateFormat = "dd.MM.yyyy"

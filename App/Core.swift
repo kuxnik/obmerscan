@@ -49,6 +49,13 @@ struct RoomPosition: Codable, Equatable {
     var y: Double
 }
 
+/// Стыковка с комнатой из другого скана: own — своя дверь, other — та же дверь с другой стороны.
+struct RoomJoin: Codable, Equatable, Hashable {
+    var own: String
+    var to: String
+    var other: String
+}
+
 struct RoomModel: Codable, Equatable {
     var v: Int
     var name: String
@@ -64,6 +71,8 @@ struct RoomModel: Codable, Equatable {
     var object: String? = nil
     var floor: Int? = nil
     var pos: RoomPosition? = nil
+    var rid: String? = nil
+    var joins: [RoomJoin]? = nil
 
     var isOutside: Bool { outside ?? false }
 }
@@ -222,6 +231,24 @@ struct BuildingFile: Codable {
     var outside: [RoomModel] = []
     var roof: RoofModel? = nil
     var mode: String = "iso"
+    var pick: PdfPick? = nil
+}
+
+/// Какие листы печатать. Общий обмерный лист этажа первый, остальное по запросу.
+struct PdfPick: Codable, Equatable {
+    var floor = true
+    var rooms: Set<String> = []
+    var walls: Set<String> = []
+    var outside = false
+    var facades = false
+    var roof = false
+}
+
+struct FloorPlan: Decodable {
+    var prims: [Prim]
+    var bounds: [Double]
+    var pieces: [[String]]
+    var warnings: [String]
 }
 
 struct PdfPage: Decodable {
@@ -310,6 +337,7 @@ final class Core {
     /// IFC 2x3 — чистый ASCII, кириллица закодирована внутри.
     func ifc(_ building: BuildingSheet) throws -> Data { Data(try call("ifcText", [json(building)]).utf8) }
 
+    func floor(_ sheet: FloorSheet) throws -> FloorPlan { try decode(FloorPlan.self, call("floorJSON", [json(sheet)])) }
     func pages(_ file: BuildingFile) throws -> [PdfPage] { try decode([PdfPage].self, call("pdfJSON", [json(file)])) }
     func scene(_ file: BuildingFile) throws -> Scene3D { try decode(Scene3D.self, call("sceneJSON", [json(file)])) }
     func icon(_ file: BuildingFile) throws -> [IconPoly] { try decode([IconPoly].self, call("iconJSON", [json(file)])) }

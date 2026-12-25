@@ -27,6 +27,7 @@ struct RoomScreen: View {
     @State private var selected: String? = nil
     @State private var share: ShareFile? = nil
     @State private var look = 0
+    @State private var asking = false
     @State private var pdf: URL? = nil
 
     var body: some View {
@@ -43,7 +44,7 @@ struct RoomScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
-                Button("PDF с рамкой", systemImage: "doc.richtext") { exportPDF() }
+                Button("PDF с рамкой", systemImage: "doc.richtext") { asking = true }
                 Button("DXF для ZWCAD", systemImage: "square.and.arrow.up") { exportDXF() }
                 if let url = store.usdz(file.id) {
                     Button("3D-модель (USDZ)", systemImage: "cube") { share = ShareFile(url: url) }
@@ -60,6 +61,11 @@ struct RoomScreen: View {
         }
         .sheet(item: $share) { ActivityView(url: $0.url) }
         .quickLookPreview($pdf)
+        .confirmationDialog("Что напечатать?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Только план") { exportPDF(sides: false) }
+            Button(model?.isOutside == true ? "План и фасады" : "План и развёртки") { exportPDF(sides: true) }
+            Button("Отмена", role: .cancel) {}
+        }
         .alert("Ошибка", isPresented: Binding(get: { error != nil && model != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -230,9 +236,9 @@ struct RoomScreen: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func exportPDF() {
+    private func exportPDF(sides: Bool) {
         guard let model else { return }
-        do { pdf = try store.exportPDF(model, id: file.id) } catch { self.error = error.localizedDescription }
+        do { pdf = try store.exportPDF(model, id: file.id, sides: sides) } catch { self.error = error.localizedDescription }
     }
 
     private func exportDXF() {

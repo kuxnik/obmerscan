@@ -195,3 +195,30 @@ test('3D: объём стен сходится, значки в пределах
     const ic = O.icon({ ...x, mode }); assert.ok(ic.length > 3); assert.ok(ic.every(q => q.p.every(v => v >= 0 && v <= 1)));
   }
 });
+
+// Есть ли точки, накрытые двумя стенами сразу (кроме линий стыка)
+function clash(walls) {
+  const inW = (w, p) => { const v = [p[0] - w.a[0], p[1] - w.a[1]], x = v[0] * w.u[0] + v[1] * w.u[1], y = v[0] * w.out[0] + v[1] * w.out[1]; return y > 12 && y < w.t - 12 && x > w.e0 * y / w.t + 15 && x < w.len + (w.e1 - w.len) * y / w.t - 15; };
+  const xs = walls.flatMap(w => [w.a[0], w.a[0] + w.u[0] * w.len]), ys = walls.flatMap(w => [w.a[1], w.a[1] + w.u[1] * w.len]);
+  let n = 0; for (let x = Math.min(...xs) - 300; x < Math.max(...xs) + 300; x += 23) for (let y = Math.min(...ys) - 300; y < Math.max(...ys) + 300; y += 23) if (walls.filter(w => inW(w, [x, y])).length > 1) n++;
+  return n > 0;
+}
+test('стыковка сканов по двери: любой поворот, зазор равен толщине, дверь одна', () => {
+  const door = (wall, at, id) => [{ wall, at, kind: 'door', w: 0.8, h: 2.1, y: -0.3 }];
+  for (const [side, deg] of [[0, 10], [1, 100], [2, -35], [3, 200]]) {
+    const A = O.importScan(scan(RECT, 5, door(1, 1.2))), B = O.importScan(scan([[0, 0], [4, 0], [4, 4], [0, 4]], deg, door(side, 1.5)));
+    A.name = 'А'; B.name = 'Б'; A.rid = 'a'; B.rid = 'b';
+    assert.equal(O.assemble([A, B]).clusters, 2);
+    B.joins = [{ own: B.openings[0].id, to: 'a', other: A.openings[0].id }];
+    const g = O.assemble([A, B]); assert.equal(g.clusters, 1); assert.deepEqual(g.warnings, []);
+    assert.ok(g.walls.length <= 8); assert.ok(!clash(g.walls), 'стены накладываются'); assert.equal(g.walls.flatMap(w => w.ops).length, 1);
+    const ax = g.rooms[0].poly.map(p => p[0]), bx = g.rooms[1].poly.map(p => p[0]); assert.ok(Math.abs(Math.min(...bx) - Math.max(...ax) - 200) <= 2, Math.min(...bx) - Math.max(...ax));
+    B.joins[0].other = 'нет'; assert.ok(O.assemble([A, B]).warnings.some(x => /потеряна/.test(x)));
+  }
+});
+test('PDF по запросу: сначала один лист этажа, остальное только выбранное', () => {
+  const rooms = O.importRooms(flat()); rooms.forEach((m, i) => m.rid = 'r' + i);
+  const n = pick => O.pdfPages({ name: 'Дом', floors: [{ name: '1 этаж', rooms }], pick }).length;
+  assert.equal(n({ floor: true }), 1); assert.equal(n({ floor: true, rooms: ['r1'] }), 2); assert.ok(n({ floor: true, rooms: ['r1'], walls: ['r1'] }) >= 3);
+  assert.throws(() => n({}), /не выбрано/);
+});

@@ -8,6 +8,10 @@ private enum Tab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+struct FloorID: Identifiable {
+    var id: Int
+}
+
 struct ObjectScreen: View {
     var object: ObjectInfo
     var open: (RoomFile) -> Void
@@ -21,6 +25,9 @@ struct ObjectScreen: View {
     @State private var share: ShareFile? = nil
     @State private var error: String? = nil
     @State private var pdf: URL? = nil
+    @State private var choosing = false
+    @State private var chosen: PdfPick? = nil
+    @State private var building: FloorID? = nil
     @State private var model3D: BuildingFile? = nil
     @State private var info: String? = nil
 
@@ -49,7 +56,7 @@ struct ObjectScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("PDF с рамками", systemImage: "doc.richtext") { attempt { pdf = try store.exportPDF(object) } }
+                    Button("PDF с рамками…", systemImage: "doc.richtext") { choosing = true }
                     Button("IFC для ArchiCAD", systemImage: "cube.transparent") {
                         attempt { share = ShareFile(url: try store.exportIFC(object)) }
                     }
@@ -62,6 +69,15 @@ struct ObjectScreen: View {
             }
         }
         .quickLookPreview($pdf)
+        .sheet(isPresented: $choosing, onDismiss: {
+            // PDF открывается после закрытия списка
+            guard let pick = chosen else { return }
+            chosen = nil
+            attempt { pdf = try store.exportPDF(object, pick: pick) }
+        }) {
+            PdfOptions(files: files, hasRoof: store.roof(object.id) != nil) { chosen = $0 }
+        }
+        .sheet(item: $building, onDismiss: { store.reload() }) { FloorScreen(object: object, floor: $0.id) }
         .fullScreenCover(isPresented: Binding(get: { model3D != nil }, set: { if !$0 { model3D = nil } })) {
             if let model3D { SceneScreen(file: model3D) }
         }
@@ -96,8 +112,11 @@ struct ObjectScreen: View {
                     HStack {
                         Text(Floors.name(n) + ", " + area(list.reduce(0) { $0 + $1.area }))
                         Spacer()
-                        Button("DXF этажа", systemImage: "square.and.arrow.up") {
-                            attempt { share = ShareFile(url: try store.exportFloor(object, floor: n)) }
+                        Menu("Общий план") {
+                            Button("Собрать комнаты", systemImage: "square.split.2x2") { building = FloorID(id: n) }
+                            Button("DXF одним чертежом", systemImage: "square.and.arrow.up") {
+                                attempt { share = ShareFile(url: try store.exportFloor(object, floor: n)) }
+                            }
                         }
                         .font(.footnote)
                     }
@@ -198,7 +217,7 @@ struct ObjectScreen: View {
             if made.count == 1 {
                 open(made[0])
             } else {
-                info = "Комнат в скане: \(made.count) (" + made.map(\.name).joined(separator: ", ") + "). Каждая сохранена отдельным планом."
+                info = "Комнат в скане: \(made.count) (" + made.map(\.name).joined(separator: ", ") + "). Все вместе — «Общий план» над списком."
             }
         } catch {
             store.keepFailed(scan)

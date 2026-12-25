@@ -813,20 +813,11 @@ var Obmer = (function () {
     return toDxf(d.prims.concat(P.out, shift(roofInfo(f, d.r), b[0], b[1] - 14 * S)), S);
   }
 
-  // ---------------------------------------------------------------- этаж: комнаты рядом и экспликация
+  // ---------------------------------------------------------------- этаж одним чертежом
   function floorDxf(f) {
-    var S = f.rooms[0].scale || 50, x = 0, all = [], sum = 0, rows = [];
-    f.rooms.forEach(function (m0, i) {
-      var m = JSON.parse(JSON.stringify(m0)); m.scale = S;
-      var r = compute(m), p = draw(m, r), q = p.concat(sheetExtras(m, r, p)), b = bounds(q), t = bounds(p);
-      all = all.concat(shift(q, x - b[0], -t[3]));      // верх планов на одной линии
-      x += b[2] - b[0] + 20 * S;
-      sum += r.area; rows.push([i + 1, m.name, fmt(r.area, 2), r.height + (r.heightMeasured ? '' : '*')]);
-    });
-    rows.push(['', 'Итого', fmt(sum, 2), '']);
-    var P = pen(S), y = 40 * S + 6 * S * (rows.length + 1);
-    P.table(0, y, 'Экспликация помещений. ' + f.name, [['№', 10], ['Наименование', 60], ['Площадь, кв.м', 30], ['Высота, мм', 25]], rows);
-    return toDxf(all.concat(P.out), S);
+    var S = 50, g = assemble(f.rooms), m = floorMain(g, S), b = bounds(m), P = pen(S);
+    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, 'Обмерный план. ' + f.name, 5, 1);
+    return toDxf(m.concat(P.out, shift(floorInfo(g, S), b[2] + 20 * S, b[3] - 8 * S)), S);
   }
 
   // ---------------------------------------------------------------- DXF R12
@@ -966,6 +957,8 @@ var Obmer = (function () {
       function at(x, y) { return [w.a[0] + w.u[0] * x + w.out[0] * y, w.a[1] + w.u[1] * x + w.out[1] * y]; }
       function ln(a, b, lay, th) { P.line(a[0], a[1], b[0], b[1], lay, th); }
       strips(w).forEach(function (q) {
+        if (q.open && q.first && w.e0 < 0) { ln(at(w.e0, w.t), at(0, w.t), 'OBMER-WALL', 0.5); ln(at(0, 0), at(0, w.t), 'OBMER-WALL', 0.5); }
+        if (q.open && q.last && w.e1 > w.len) { ln(at(w.len, w.t), at(w.e1, w.t), 'OBMER-WALL', 0.5); ln(at(w.len, 0), at(w.len, w.t), 'OBMER-WALL', 0.5); }
         if (!q.open) {
           ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-WALL', 0.5); ln(at(q.b0, w.t), at(q.b1, w.t), 'OBMER-WALL', 0.5);
           if (q.first === false) ln(at(q.a0, 0), at(q.a0, w.t), 'OBMER-WALL', 0.5);
@@ -973,19 +966,79 @@ var Obmer = (function () {
         } else if (q.kind === 'window') [0, 0.42, 0.58, 1].forEach(function (d) { ln(at(q.a0, w.t * d), at(q.a1, w.t * d), 'OBMER-OPEN'); });
         else {
           ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-HID'); ln(at(q.a0, w.t), at(q.a1, w.t), 'OBMER-HID');
-          if (q.kind === 'door') ln(at(q.a0, w.t / 2), at(q.a1, w.t / 2), 'OBMER-OPEN', 0.35);
         }
       });
     });
-    g.rooms.forEach(function (r, i) {
-      var c = labelPoint(r.poly), t = fmt(r.area, 2);
-      P.text(c[0], c[1] + 2 * S, r.name, 3.5, 1);
-      P.text(c[0], c[1] - 3.5 * S, t, 3, 1);
-      P.line(c[0] - t.length * S, c[1] - 4.5 * S, c[0] + t.length * S, c[1] - 4.5 * S, 'OBMER-TEXT');
+    g.walls.forEach(function (w) {            // полотна и марки
+      function at(x, y) { return [w.a[0] + w.u[0] * x + w.out[0] * y, w.a[1] + w.u[1] * x + w.out[1] * y]; }
+      var rot = readable(w.u), up = dirOf(rot + 90);
+      w.ops.forEach(function (o) {
+        var c = add(at(o.off + o.w / 2, w.t / 2), up, -0.9 * S);
+        if (o.kind === 'door') {
+          var ex = o.swing === 'out', y = ex ? w.t : 0, sg = ex ? 1 : -1, h = o.hinge === 'end' ? o.off + o.w : o.off, f = o.hinge === 'end' ? o.off : o.off + o.w;
+          var C = at(h, y), v1 = sub(at(f, y), C), v2 = sub(at(h, y + sg * o.w), C), a1 = Math.atan2(v1[1], v1[0]) / RAD, a2 = Math.atan2(v2[1], v2[0]) / RAD, z;
+          if (cross(v1, v2) < 0) { z = a1; a1 = a2; a2 = z; }
+          P.line(C[0], C[1], C[0] + v2[0], C[1] + v2[1], 'OBMER-OPEN', 0.35);
+          P.out.push({ k: 'a', lay: 'OBMER-OPEN', w: 0, p: [C[0], C[1], o.w, (a1 + 360) % 360, (a2 + 360) % 360] });
+        }
+        P.text(c[0], c[1], o.mark, 1.8, 1, 'OBMER-TEXT', rot);
+      });
     });
+    g.rooms.forEach(function (r) {
+      var c = labelPoint(r.poly), t = fmt(r.area, 2), done = [];
+      P.text(c[0], c[1] + 2.5 * S, r.name, 3.5, 1);
+      P.text(c[0], c[1] - 2.5 * S, t, 3, 1);
+      P.line(c[0] - t.length * S, c[1] - 3.3 * S, c[0] + t.length * S, c[1] - 3.3 * S, 'OBMER-TEXT');
+      P.text(c[0], c[1] - 6.8 * S, 'h=' + r.h + (r.hKnown ? '' : '*'), 2, 1);
+      // размеры внутри комнаты: цепочка проёмов ближе к стене, полная длина дальше; равные стены не повторяются
+      r.walls.slice().sort(function (x, y) { return y.ops.length - x.ops.length; }).forEach(function (w) {
+        if (w.len < 250) return;
+        var st = [0];
+        w.ops.forEach(function (o) { [o.off, o.off + o.w].forEach(function (v) { if (v > st[st.length - 1]) st.push(v); }); });
+        if (w.len > st[st.length - 1]) st.push(w.len);
+        var row = 4;
+        if (st.length > 2) { run(w, st, null, row); row += 4.5; }
+        if (done.some(function (d) { return Math.abs(dot(d.u, w.u)) > 0.99 && Math.abs(d.len - w.len) <= 3; })) return;
+        done.push(w);
+        run(w, [0, w.len], [w.len + (w.measured ? '' : '*')], row);
+      });
+    });
+    function run(w, st, labels, dist) {
+      var rot = readable(w.u), up = dirOf(rot + 90), tick = dirOf(rot + 45), alt = 0;
+      function at(x, y) { return [w.a[0] + w.u[0] * x - w.out[0] * y, w.a[1] + w.u[1] * x - w.out[1] * y]; }
+      function ln(p, q, th) { P.line(p[0], p[1], q[0], q[1], 'OBMER-DIM', th); }
+      ln(at(st[0], dist * S), at(st[st.length - 1], dist * S));
+      st.forEach(function (x, i) {
+        var c = at(x, dist * S);
+        ln(add(c, tick, -S), add(c, tick, S), 0.3);
+        if (i && i < st.length - 1) ln(at(x, S), at(x, (dist + 1) * S));
+        if (!i) return;
+        var L = x - st[i - 1], t = labels ? labels[i - 1] : String(Math.round(L)), low = t.length * 1.25 * S > L && alt++ % 2;
+        var m = add(at((x + st[i - 1]) / 2, dist * S), up, (low ? -2.8 : 0.8) * S);
+        P.text(m[0], m[1], t, 2, 1, 'OBMER-DIM', rot);
+      });
+    }
     var b = bounds(P.out);
     P.dims([b[0], b[2]], b[1] - 9 * S, b[1], false); P.dims([b[1], b[3]], b[0] - 9 * S, b[0], true);
     return P.out;
+  }
+  function floorInfo(g, S) {
+    var P = pen(S), y, sum = 0, ops = [];
+    y = P.table(0, 0, 'Экспликация помещений', [['№', 10], ['Наименование', 60], ['Площадь, кв.м', 30], ['Высота, мм', 25]],
+      g.rooms.map(function (r, i) { sum += r.area; return [i + 1, r.name, fmt(r.area, 2), r.h + (r.hKnown ? '' : '*')]; }).concat([['', 'Итого', fmt(sum, 2), '']])) - 12 * S;
+    g.walls.forEach(function (w) { ops = ops.concat(w.ops); });
+    ops.sort(function (a, b) { return a.mark[0] === b.mark[0] ? parseInt(a.mark.slice(1), 10) - parseInt(b.mark.slice(1), 10) : a.mark < b.mark ? -1 : 1; });
+    if (ops.length) y = P.table(0, y, 'Проёмы', [['Марка', 15], ['Тип', 25], ['Ширина', 25], ['Высота', 25], ['Низ от пола', 35]],
+      ops.map(function (o) { return [o.mark, KIND_NAME[o.kind], Math.round(o.w), o.h, o.sill]; })) - 12 * S;
+    y += 6 * S;
+    ['Размеры в мм, в чистоте по внутренним граням стен.', '* По скану iPhone, рулеткой не проверено.', 'Марки проёмов сквозные по этажу, на листах комнат своя нумерация.',
+      'Толщина стен без промера условно ' + DEFAULT_T + ' мм.'].concat(g.clusters > 1 ? ['Внимание: этаж не собран, несостыкованные части показаны рядом.'] : [], g.warnings.map(function (x) { return 'Внимание: ' + x; }))
+      .forEach(function (t) { wrap(t, 80).forEach(function (l) { P.text(0, y, l, 2.5); y -= 4.5 * S; }); });
+    return P.out;
+  }
+  function floorView(f) {       // экран сборки этажа
+    var g = assemble(f.rooms), p = floorMain(g, 50);
+    return { prims: p, bounds: bounds(p), pieces: g.pieces, warnings: g.warnings };
   }
   // куски стены между краями проёмов: внутренняя грань a0..a1, наружная b0..b1
   function strips(w) {
@@ -996,37 +1049,41 @@ var Obmer = (function () {
       var a = bp[i], b = bp[i + 1];
       if (b - a < 1) continue;
       var o = w.ops.filter(function (q) { return q.off < (a + b) / 2 && q.off + q.w > (a + b) / 2; });
-      out.push({ a0: a, a1: b, b0: a < 1 ? w.e0 : a, b1: b > w.len - 1 ? w.e1 : b, ops: o, open: o.length > 0, kind: o.length ? o[0].kind : null, first: a < 1, last: b > w.len - 1 });
+      out.push({ a0: a, a1: b, b0: a < 1 && !o.length ? w.e0 : a, b1: b > w.len - 1 && !o.length ? w.e1 : b, ops: o, open: o.length > 0, kind: o.length ? o[0].kind : null, first: a < 1, last: b > w.len - 1 });
     }
     return out;
   }
 
-  // f: {name, date, floors:[{name, rooms}], outside:[модели], roof}
+  // f: {name, date, floors:[{name, rooms}], outside:[модели], roof, pick}
+  // pick: {floor, rooms:[rid], walls:[rid], outside, facades, roof}; без pick — всё.
   function pdfPages(f) {
-    var pages = [];
+    var pages = [], k = f.pick;
     function push(list, part, title) { [].concat(list).forEach(function (p) { p.part = part; p.title = title; pages.push(p); }); }
-    function room(m, part) {
+    function plan(m, part) {
       push(compose(function (S) { var c = withScale(m, S), r = compute(c); return { main: draw(c, r), info: infoBlock(c, r), title: sheetTitle(c) }; }, m.scale || 50), part, sheetTitle(m));
+    }
+    function sides(m, part) {
       var t = (m.outside ? 'Фасады. ' : 'Развёртки стен. ') + m.name;
       push(packSheets(function (S) { var c = withScale(m, S); return facadeBlocks(c, compute(c)); }, m.scale || 50, t), part, t);
     }
     (f.floors || []).forEach(function (fl) {
-      if (fl.rooms.length > 1) {
-        var g = assemble(fl.rooms), sum = 0;
-        push(compose(function (S) {
-          var P = pen(S), y; sum = 0;
-          y = P.table(0, 0, 'Экспликация помещений', [['№', 10], ['Наименование', 60], ['Площадь, кв.м', 30], ['Высота, мм', 25]],
-            g.rooms.map(function (r, i) { sum += r.area; return [i + 1, r.name, fmt(r.area, 2), r.h]; }).concat([['', 'Итого', fmt(sum, 2), '']])) - 6 * S;
-          ['Размеры комнат — на листах помещений.', 'Толщина стен без промера условно ' + DEFAULT_T + ' мм.'].concat(g.clusters > 1 ? ['Комнаты из разных сканов поставлены рядом, их взаимное положение условно.'] : [])
-            .forEach(function (s) { wrap(s, 80).forEach(function (l) { P.text(0, y, l, 2.5); y -= 4.5 * S; }); });
-          return { main: floorMain(g, S), info: P.out, title: 'План. ' + fl.name };
-        }, 100), fl.name, 'План. ' + fl.name);
+      if (!k || k.floor) {
+        var g = assemble(fl.rooms), t = 'Обмерный план. ' + fl.name;
+        push(compose(function (S) { return { main: floorMain(g, S), info: floorInfo(g, S), title: t }; }, 50), fl.name, t);
       }
-      fl.rooms.forEach(function (m) { room(m, fl.name); });
     });
-    (f.outside || []).forEach(function (m) { room(m, 'Обмер снаружи'); });
-    if (f.roof) push(compose(function (S) { var c = withScale(f.roof, S), d = roofDraw(c); return { main: d.prims, info: roofInfo(c, d.r), title: 'План крыши' }; }, f.roof.scale || 100), 'Крыша', 'План крыши');
-    if (!pages.length) throw new Error('Печатать пока нечего: нет ни одного обмера.');
+    (f.floors || []).forEach(function (fl) {
+      fl.rooms.forEach(function (m) {
+        if (!k || (k.rooms || []).indexOf(m.rid) >= 0) plan(m, fl.name);
+        if (!k || (k.walls || []).indexOf(m.rid) >= 0) sides(m, fl.name);
+      });
+    });
+    (f.outside || []).forEach(function (m) {
+      if (!k || k.outside) plan(m, 'Обмер снаружи');
+      if (!k || k.facades) sides(m, 'Обмер снаружи');
+    });
+    if (f.roof && (!k || k.roof)) push(compose(function (S) { var c = withScale(f.roof, S), d = roofDraw(c); return { main: d.prims, info: roofInfo(c, d.r), title: 'План крыши' }; }, f.roof.scale || 100), 'Крыша', 'План крыши');
+    if (!pages.length) throw new Error('Печатать нечего: не выбрано ни одного листа.');
     return pages.map(function (p, i) {
       return { w: p.W, h: p.H, prims: frame(p.W, p.H, { object: f.name || 'Объект', part: p.part, title: p.title, n: i + 1, of: pages.length, scale: p.S, date: f.date || '' }).concat(p.prims) };
     });
@@ -1041,6 +1098,8 @@ var Obmer = (function () {
       strips(w).forEach(function (q) {
         var holes = q.ops.map(function (o) { return [Math.max(0, o.sill), Math.min(w.h, o.sill + o.h)]; }).sort(function (a, b) { return a[0] - b[0]; }), y = 0;
         var poly = [at(q.a0, 0), at(q.a1, 0), at(q.b1, w.t), at(q.b0, w.t)];
+        if (q.open && q.first && w.e0 < 0) out.push({ poly: [at(0, 0), at(0, w.t), at(w.e0, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
+        if (q.open && q.last && w.e1 > w.len) out.push({ poly: [at(w.len, 0), at(w.e1, w.t), at(w.len, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
         holes.concat([[w.h, w.h]]).forEach(function (h) {
           if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5 });
           y = Math.max(y, h[1]);
@@ -1153,46 +1212,86 @@ var Obmer = (function () {
   // ---------------------------------------------------------------- IFC 2x3 для ArchiCAD
   // Собрать комнаты этажа в общих координатах. RoomPlan даёт соседним комнатам одну плоскость
   // стены, поэтому комнаты раздвигаются на толщину перегородки: размеры в чистоте не меняются.
+  // Разные сканы стыкуются по общей двери: m.joins = [{own: проём, to: rid комнаты, other: её проём}].
   function assemble(models) {
-    var rooms = models.filter(function (m) { return !m.outside; }).map(function (m, i) {
+    var warn = [], rooms = models.filter(function (m) { return !m.outside; }).map(function (m, i) {
       var r = compute(m), p = m.pos || { scan: 'solo' + i, x: 0, y: 0 };
-      return { m: m, r: r, key: p.scan, at: [p.x, p.y], placed: false };
+      return { m: m, r: r, key: p.scan, rid: m.rid || String(i), at: [p.x, p.y], placed: false };
     });
     function world(R, p) { return add(p, R.at); }
-    function shared(A, B) {
+    function shared(A, B, lo, hi) {           // стены друг против друга с зазором lo..hi
       var out = [];
       A.r.walls.forEach(function (a) { B.r.walls.forEach(function (b) {
         if (dot(a.u, b.u) > -0.99) return;
-        var v = sub(world(B, b.b), world(A, a.a)), s0 = dot(v, a.u), s1 = s0 + b.len;
+        var v = sub(world(B, b.b), world(A, a.a)), s0 = dot(v, a.u), s1 = s0 + b.len, g = dot(v, a.out);
         var over = Math.min(a.len, s1) - Math.max(0, s0);
-        if (Math.abs(dot(v, a.out)) < 80 && over > 300) out.push({ a: a, b: b, over: over });
+        if (g > lo && g < hi && over > 300) out.push({ a: a, b: b, over: over, g: g });
       }); });
       return out.sort(function (x, y) { return y.over - x.over; });
     }
     var pairs = [], i, j;
     for (i = 0; i < rooms.length; i++) for (j = i + 1; j < rooms.length; j++) if (rooms[i].key === rooms[j].key)
-      shared(rooms[i], rooms[j]).forEach(function (x) { pairs.push({ A: rooms[i], B: rooms[j], a: x.a, b: x.b, t: x.a.tKnown ? x.a.t : x.b.t }); });
-    var gap = 0, queue;                       // разные сканы — в ряд, через 2 м
+      shared(rooms[i], rooms[j], -80, 80).forEach(function (x) { pairs.push({ A: rooms[i], B: rooms[j], a: x.a, b: x.b, t: x.a.tKnown ? x.a.t : x.b.t }); });
     rooms.forEach(function (R) {
       if (R.placed) return;
-      R.placed = true; queue = [R];
+      R.placed = true;
+      var queue = [R];
       while (queue.length) {
         var Q = queue.shift();
+        if (!Q.at0) Q.at0 = Q.at;
         pairs.forEach(function (x) {
           var other = x.A === Q ? x.B : x.B === Q ? x.A : null;
           if (!other || other.placed) return;
           var w = x.A === Q ? x.a : x.b, o = x.A === Q ? x.b : x.a;
-          // сдвиг вдоль нормали: зазор между гранями ровно t
-          var d = dot(sub(add(o.a, other.at0 || other.at), add(w.a, Q.at0 || Q.at)), w.out);
+          var d = dot(sub(add(o.a, other.at), add(w.a, Q.at0)), w.out);   // зазор между гранями станет ровно t
           other.at0 = other.at;
-          other.at = add(add(other.at, sub(Q.at, Q.at0 || Q.at)), w.out, x.t - d);
+          other.at = add(add(other.at, sub(Q.at, Q.at0)), w.out, x.t - d);
           other.placed = true; queue.push(other);
         });
-        if (!Q.at0) Q.at0 = Q.at;
       }
     });
+    // стыковка сканов
     var seen = {}, clusters = [];
     rooms.forEach(function (R) { (seen[R.key] = seen[R.key] || (clusters.push([]), clusters[clusters.length - 1])).push(R); });
+    function comp(R) { return clusters.filter(function (c) { return c.indexOf(R) >= 0; })[0]; }
+    function turnRoom(R, deg) {
+      var k = dirOf(deg);
+      function f(p) { return [p[0] * k[0] - p[1] * k[1], p[0] * k[1] + p[1] * k[0]]; }
+      R.at = f(R.at); R.r.corners = R.r.corners.map(f); R.r.outer = R.r.outer.map(f);
+      R.r.walls.forEach(function (w) { w.a = f(w.a); w.b = f(w.b); w.u = f(w.u); w.out = f(w.out); });
+    }
+    function doorAt(R, id) {
+      var o = R.r.openings.filter(function (x) { return x.id === id; })[0], w = o && R.r.walls.filter(function (x) { return x.id === o.wall; })[0];
+      return w ? { w: w, off: o.off + o.w / 2 } : null;
+    }
+    rooms.forEach(function (R) { (R.m.joins || []).forEach(function (J) {
+      var T = rooms.filter(function (x) { return x.rid === J.to; })[0], own = doorAt(R, J.own), other = T && doorAt(T, J.other);
+      if (!own || !other) { warn.push(R.m.name + ': стыковка потеряна, дверь или комната удалена.'); return; }
+      var cR = comp(R), cT = comp(T);
+      if (cR === cT) return;
+      var deg = norm180((Math.atan2(other.w.u[1], other.w.u[0]) - Math.atan2(own.w.u[1], own.w.u[0])) / RAD + 180), q = Math.round(deg / 90) * 90;
+      if (Math.abs(deg - q) < 6) deg = q;
+      cR.forEach(function (x) { turnRoom(x, deg); });
+      var t = other.w.tKnown ? other.w.t : own.w.t;
+      var goal = add(add(world(T, other.w.a), other.w.u, other.off), other.w.out, t), d = sub(goal, add(world(R, own.w.a), own.w.u, own.off));
+      cR.forEach(function (x) { x.at = add(x.at, d); });
+      clusters.splice(clusters.indexOf(cR), 1);
+      cR.forEach(function (x) { cT.push(x); });
+    }); });
+    // стены соседних сканов: зазор между ними и есть толщина
+    for (i = 0; i < rooms.length; i++) for (j = i + 1; j < rooms.length; j++) {
+      var A = rooms[i], B = rooms[j];
+      if (comp(A) !== comp(B)) continue;
+      if (A.key !== B.key) shared(A, B, 30, 600).forEach(function (x) { pairs.push({ A: A, B: B, a: x.a, b: x.b, t: Math.round(x.g) }); });
+      var PA = A.r.corners.map(function (p) { return world(A, p); }), PB = B.r.corners.map(function (p) { return world(B, p); });
+      if (deep(PA, PB) || deep(PB, PA)) warn.push(A.m.name + ' и ' + B.m.name + ' накладываются друг на друга. Проверьте, те ли двери состыкованы, и размеры комнат.');
+    }
+    function deep(P, Q) {
+      return P.concat([labelPoint(P)]).some(function (p) {
+        return inside(Q, p) && Q.every(function (q, n) { return segDist(p, q, Q[(n + 1) % Q.length]) > 100; });
+      });
+    }
+    var gap = 0;                              // несостыкованное — в ряд, через 2 м
     clusters.forEach(function (c) {
       var x0 = 1e18, x1 = -1e18, y0 = 1e18;
       c.forEach(function (R) { R.r.corners.forEach(function (p) { var w = world(R, p); x0 = Math.min(x0, w[0]); x1 = Math.max(x1, w[0]); y0 = Math.min(y0, w[1]); }); });
@@ -1200,51 +1299,69 @@ var Obmer = (function () {
       gap += x1 - x0 + 2000;
     });
 
-    // стены: общая — одна, у более длинной стороны
-    var skip = {};
+    // общая стена строится один раз, у более длинной стороны; у короткой остаётся только то, что выходит за неё
+    var cuts = {}, thick = {};
     function k(R, w) { return rooms.indexOf(R) + ':' + w.id; }
     pairs.forEach(function (x) {
-      var keepA = x.a.len >= x.b.len, K = keepA ? x.A : x.B, kw = keepA ? x.a : x.b, D = keepA ? x.B : x.A, dw = keepA ? x.b : x.a;
-      if (skip[k(K, kw)] || skip[k(D, dw)]) return;
-      var g = dot(sub(world(D, dw.a), world(K, kw.a)), kw.out);
-      if (Math.abs(g - x.t) > 60) return;     // кольцо комнат не сошлось: оставить обе стены
-      var e = dot(sub(world(D, dw.b), world(K, kw.a)), kw.u);
-      if (e < -x.t - 50 || e + dw.len > kw.len + x.t + 50) return;
-      skip[k(D, dw)] = { R: K, w: kw, t: x.t };
+      var keepA = x.a.len >= x.b.len;
+      if (cuts[k(keepA ? x.A : x.B, keepA ? x.a : x.b)]) keepA = !keepA;
+      var K = keepA ? x.A : x.B, kw = keepA ? x.a : x.b, D = keepA ? x.B : x.A, dw = keepA ? x.b : x.a;
+      if (cuts[k(K, kw)] || thick[k(D, dw)]) return;
+      if (Math.abs(dot(sub(world(D, dw.a), world(K, kw.a)), kw.out) - x.t) > 60) return;     // кольцо комнат не сошлось: оставить обе
+      var s0 = dot(sub(world(K, kw.b), world(D, dw.a)), dw.u);
+      (cuts[k(D, dw)] = cuts[k(D, dw)] || []).push({ R: K, w: kw, lo: s0 - x.t, hi: s0 + kw.len + x.t });
+      thick[k(K, kw)] = x.t;
     });
+    function cutAt(R, w, x) { return (cuts[k(R, w)] || []).filter(function (c) { return x >= c.lo && x <= c.hi; })[0]; }
     var walls = [], byKey = {};
     rooms.forEach(function (R) {
       var N = R.r.walls.length;
       R.r.walls.forEach(function (w, q) {
-        if (skip[k(R, w)]) return;
-        var prev = R.r.walls[(q + N - 1) % N], next = R.r.walls[(q + 1) % N], t = w.t;
-        Object.keys(skip).forEach(function (z) { if (skip[z].R === R && skip[z].w === w) t = skip[z].t; });
-        var e0 = dot(sub(R.r.outer[q], w.a), w.u), e1 = dot(sub(R.r.outer[(q + 1) % N], w.a), w.u);
-        if (skip[k(R, prev)] || !num(e0)) e0 = 0;          // примыкание к общей стене — торцом
-        if (skip[k(R, next)] || !num(e1)) e1 = w.len;
-        if (e1 - e0 < 10) return;
-        var W = { id: k(R, w), name: R.m.name + ', стена ' + w.n, a: world(R, w.a), u: w.u, out: w.out, len: w.len, t: t, tKnown: w.tKnown, e0: e0, e1: e1, h: R.r.height,
-                  ops: R.r.openings.filter(function (o) { return o.wall === w.id; }).map(function (o) { return { mark: o.mark, kind: o.kind, off: o.off, w: o.w, h: o.h, sill: o.sill }; }) };
-        walls.push(W); byKey[W.id] = W;
-      });
-    });
-    rooms.forEach(function (R) {              // проёмы снятой с учёта стороны
-      R.r.walls.forEach(function (w) {
-        var z = skip[k(R, w)];
-        if (!z) return;
-        var W = byKey[k(z.R, z.w)];
-        if (!W) return;
-        W.h = Math.max(W.h, R.r.height);
-        R.r.openings.forEach(function (o) {
-          if (o.wall !== w.id) return;
-          var c = dot(sub(add(world(R, w.a), w.u, o.off + o.w / 2), W.a), W.u), off = Math.max(0, c - o.w / 2);
-          if (W.ops.some(function (x) { return Math.min(x.off + x.w, off + o.w) - Math.max(x.off, off) > 0.5 * Math.min(x.w, o.w); })) return;
-          W.ops.push({ mark: o.mark, kind: o.kind, off: Math.round(off), w: Math.min(o.w, W.len - off), h: o.h, sill: o.sill });
+        var prev = R.r.walls[(q + N - 1) % N], next = R.r.walls[(q + 1) % N], t = thick[k(R, w)] || w.t, id = k(R, w);
+        var kt = t / w.t, e0 = dot(sub(R.r.outer[q], w.a), w.u) * kt, e1 = w.len + (dot(sub(R.r.outer[(q + 1) % N], w.a), w.u) - w.len) * kt;
+        if (cutAt(R, prev, prev.len) || !num(e0)) e0 = 0;          // примыкание к общей стене — торцом
+        if (cutAt(R, next, 0) || !num(e1)) e1 = w.len;
+        var free = [[0, w.len]];
+        (cuts[id] || []).forEach(function (c) {
+          var out = [];
+          free.forEach(function (f) { if (c.lo > f[0]) out.push([f[0], Math.min(f[1], c.lo)]); if (c.hi < f[1]) out.push([Math.max(f[0], c.hi), f[1]]); });
+          free = out;
+        });
+        free.forEach(function (f, n) {
+          if (f[1] - f[0] < 50 && cuts[id]) return;
+          var x0 = f[0], len = f[1] - x0, a0 = x0 > 0 ? 0 : e0, a1 = f[1] < w.len ? len : e1 - x0;
+          if (a1 - a0 < 10) return;
+          var W = { id: id + (n ? '~' + n : ''), name: R.m.name + ', стена ' + w.n, a: add(world(R, w.a), w.u, x0), u: w.u, out: w.out, len: len, t: t, tKnown: w.tKnown || !!thick[id] && t !== w.t, e0: a0, e1: a1, h: R.r.height, ops: [] };
+          R.r.openings.forEach(function (o) {
+            if (o.wall !== w.id || o.off + o.w / 2 < f[0] || o.off + o.w / 2 > f[1]) return;
+            var y0 = Math.max(0, o.off - x0), y1 = Math.min(len, o.off + o.w - x0);
+            W.ops.push({ mark: o.mark, kind: o.kind, off: y0, w: y1 - y0, h: o.h, sill: o.sill, hinge: o.hinge, swing: o.swing });
+          });
+          walls.push(W); byKey[W.id] = W;
         });
       });
     });
-    return { walls: walls, clusters: clusters.length,
-             rooms: rooms.map(function (R) { return { name: R.m.name, area: R.r.area, h: R.r.height, poly: R.r.corners.map(function (p) { return world(R, p); }) }; }) };
+    rooms.forEach(function (R) {              // проёмы с убранной стороны переносятся на общую стену
+      R.r.walls.forEach(function (w) {
+        R.r.openings.forEach(function (o) {
+          var z = o.wall === w.id && cutAt(R, w, o.off + o.w / 2), W = z && byKey[k(z.R, z.w)];
+          if (!W) return;
+          W.h = Math.max(W.h, R.r.height);
+          var c = dot(sub(add(world(R, w.a), w.u, o.off + o.w / 2), W.a), W.u), off = Math.max(0, c - o.w / 2), wd = Math.min(o.w, W.len - off);
+          if (wd < 100 || W.ops.some(function (x) { return Math.min(x.off + x.w, off + wd) - Math.max(x.off, off) > 0.5 * Math.min(x.w, wd); })) return;
+          W.ops.push({ mark: o.mark, kind: o.kind, off: Math.round(off), w: wd, h: o.h, sill: o.sill,
+                       hinge: o.hinge === 'end' ? 'start' : 'end', swing: o.swing === 'out' ? 'in' : 'out' });
+        });
+      });
+    });
+    var cnt = { door: 0, window: 0, opening: 0 };        // сквозная нумерация проёмов этажа
+    walls.forEach(function (w) { w.ops.sort(function (x, y) { return x.off - y.off; }).forEach(function (o) { o.mark = KIND[o.kind] + (++cnt[o.kind]); }); });
+    return { walls: walls, clusters: clusters.length, warnings: warn,
+             pieces: clusters.map(function (c) { return c.map(function (R) { return R.rid; }); }),
+             rooms: rooms.map(function (R) {
+               return { rid: R.rid, name: R.m.name, area: R.r.area, h: R.r.height, hKnown: R.r.heightMeasured, poly: R.r.corners.map(function (p) { return world(R, p); }),
+                        walls: R.r.walls.map(function (w) { return { a: world(R, w.a), u: w.u, out: w.out, len: w.len, measured: w.measured, ops: R.r.openings.filter(function (o) { return o.wall === w.id; }) }; }) };
+             }) };
   }
 
   // f: {name, floors:[{name, rooms:[модели]}]}
@@ -1352,7 +1469,8 @@ var Obmer = (function () {
 
   return {
     importRooms: importRooms, importScan: function (raw) { return importRooms(raw)[0]; }, compute: compute, view: view, dxf: dxf, demo: demo,
-    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf, assemble: assemble, ifc: ifc, pdfPages: pdfPages, scene: scene, icon: icon,
+    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf, assemble: assemble, floorView: floorView, ifc: ifc,
+    floorJSON: function (s) { return JSON.stringify(floorView(JSON.parse(s))); }, pdfPages: pdfPages, scene: scene, icon: icon,
     pdfJSON: function (s) { return JSON.stringify(pdfPages(JSON.parse(s))); },
     sceneJSON: function (s) { return JSON.stringify(scene(JSON.parse(s))); },
     iconJSON: function (s) { return JSON.stringify(icon(JSON.parse(s))); },
