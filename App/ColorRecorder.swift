@@ -90,9 +90,12 @@ final class ColorRecorder {
         } else {
             let e = SIMD2(s.eye.x, s.eye.z), q = SIMD2(p.x, p.z), r = q - e
             for w in walls {
-                let t = w.b - w.a, k = r.x * t.y - r.y * t.x
+                let t: SIMD2<Float> = w.b - w.a
+                let k: Float = r.x * t.y - r.y * t.x
                 guard abs(k) > 1e-5 else { continue }
-                let o = w.a - e, along = (o.x * t.y - o.y * t.x) / k, side = (o.x * r.y - o.y * r.x) / k
+                let o: SIMD2<Float> = w.a - e
+                let along: Float = (o.x * t.y - o.y * t.x) / k
+                let side: Float = (o.x * r.y - o.y * r.x) / k
                 if along > 0.02, along < 0.97, side > 0, side < 1 { return nil }
             }
         }
@@ -120,7 +123,8 @@ final class ColorRecorder {
         guard !shots.isEmpty else { return input }
         var out = input
         func end(_ s: ScanSurface, _ k: Double) -> SIMD2<Float> {
-            SIMD2(Float(s.c[0] + s.a[0] * s.w * k), Float(s.c[2] + s.a[1] * s.w * k))
+            let x: Double = s.c[0] + s.a[0] * s.w * k, z: Double = s.c[2] + s.a[1] * s.w * k
+            return SIMD2<Float>(Float(x), Float(z))
         }
         let walls = input.walls.map { Blocker(a: end($0, -0.5), b: end($0, 0.5)) }
 
@@ -130,15 +134,20 @@ final class ColorRecorder {
             let nx = max(3, min(14, Int(s.w / 0.25))), ny = 6
             for i in 0..<nx {
                 for j in 0..<ny {
-                    let dx = (Float(i) + 0.5) / Float(nx) - 0.5, dy = ((Float(j) + 0.5) / Float(ny) - 0.5) * 0.86
-                    let p = center + axis * (dx * Float(s.w)) + SIMD3(0, dy * Float(s.h), 0)
-                    if holes.contains(where: { h in
-                        abs((Double(p.x) - h.c[0]) * s.a[0] + (Double(p.z) - h.c[2]) * s.a[1]) < h.w / 2 + 0.1 && abs(Double(p.y) - h.c[1]) < h.h / 2 + 0.1
-                    }) { continue }
+                    let dx: Float = (Float(i) + 0.5) / Float(nx) - 0.5
+                    let dy: Float = ((Float(j) + 0.5) / Float(ny) - 0.5) * 0.86
+                    var p: SIMD3<Float> = center + axis * (dx * Float(s.w))
+                    p.y += dy * Float(s.h)
+                    let inHole = holes.contains { h -> Bool in
+                        let ex: Double = Double(p.x) - h.c[0], ez: Double = Double(p.z) - h.c[2]
+                        let along: Double = abs(ex * s.a[0] + ez * s.a[1]), up: Double = abs(Double(p.y) - h.c[1])
+                        return along < h.w / 2 + 0.1 && up < h.h / 2 + 0.1
+                    }
+                    if inHole { continue }
                     for shot in shots {
                         let v = shot.eye - p, d = simd_length(v)
                         // план: X = x, Y = -z; знак показывает, с какой стороны стены камера
-                        let side = axis.x * -v.z + axis.z * v.x
+                        let side: Float = axis.z * v.x - axis.x * v.z
                         guard d > 0.4, abs(side) / d > 0.3, let c = sample(p, shot, walls) else { continue }
                         if side > 0 { left.add(c) } else { right.add(c) }
                     }

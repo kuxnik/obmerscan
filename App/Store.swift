@@ -209,10 +209,18 @@ final class Store: ObservableObject {
         let old = siblings(room.id, room.object)
         // из копий одной комнаты выбирается та, где больше ручной работы
         func work(_ m: RoomModel) -> Int {
-            m.walls.filter { $0.meas != nil }.count + m.walls.filter { $0.t != nil }.count + m.openings.filter(\.checked).count
-                + (m.joins?.count ?? 0) + (m.height.meas == nil ? 0 : 1)
+            var n: Int = m.joins?.count ?? 0
+            for w in m.walls {
+                if w.meas != nil { n += 1 }
+                if w.t != nil { n += 1 }
+            }
+            for o in m.openings where o.checked { n += 1 }
+            if m.height.meas != nil { n += 1 }
+            return n
         }
-        let models = try Core.shared.models(from: scan, old: old.map { try load($0) }.sorted { work($0) > work($1) })
+        var before: [RoomModel] = try old.map { try load($0) }
+        before.sort { work($0) > work($1) }
+        let models = try Core.shared.models(from: scan, old: before)
         for var model in models {
             if let id = model.rid, old.contains(id) {
                 try save(model, id: id)
