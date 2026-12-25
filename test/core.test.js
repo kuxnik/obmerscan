@@ -57,7 +57,7 @@ test('опечатка в промере замечается', () => {
 });
 test('пропавшая стена восстанавливается', () => {
   const m = O.importScan(scan(RECT, 20, [], { drop: 1 })), r = O.compute(m);
-  assert.equal(r.area, 15); assert.ok(r.warnings.some(s => /незамкнут/.test(s)));
+  assert.equal(r.area, 15); assert.ok(r.warnings.some(s => /незамкнут|не увидел/.test(s)));
 });
 test('косая стена сохраняет угол', () => {
   const r = O.compute(O.importScan(scan([[0, 0], [5, 0], [5, 2], [4, 3], [0, 3]], 12)));
@@ -252,4 +252,24 @@ test('уступ фасада не становится комнатой, а с 
   s.walls.push(back); assert.equal(O.importRooms(s).length, 2);          // двор-колодец между комнатами: только стена 1,6 м
   const k2 = s.walls.find(w => w.id === 'k2'); s.items.push({ id: 'd', kind: 'door', parent: 'k2', c: [k2.c[0], -0.2, k2.c[2]], a: k2.a, w: 0.8, h: 2.1 });
   assert.equal(O.importRooms(s).length, 3);
+});
+
+test('квартира с комнатой у балкона и коридором: одна невидимая стена ничего не теряет', () => {
+const L={b1:[[0,0],[1.1,0]],b2:[[1.1,0],[1.1,6]],b3:[[1.1,6],[0,6]],b4:[[0,6],[0,0]],k1:[[1.1,0],[5.2,0]],k2:[[5.2,0],[5.2,2.4]],k3:[[5.2,2.4],[1.1,2.4]],
+ c1:[[8.4,0],[12.6,0]],c2:[[12.6,0],[12.6,2.7]],c3:[[12.6,2.7],[9.3,2.7]],c4:[[9.3,2.7],[8.4,1.8]],c5:[[8.4,1.8],[8.4,0]],
+ w1:[[6.4,3.6],[9.8,3.6]],w2:[[9.8,3.6],[9.8,5.4]],w3:[[9.8,5.4],[6.4,5.4]],w4:[[6.4,5.4],[6.4,3.6]],
+ r1:[[1.1,6],[5.0,6]],r2:[[5.0,6],[5.0,2.4]],h0:[[5.2,0],[8.4,0]],h1:[[5.0,5.4],[6.4,5.4]],h2:[[9.3,3.6],[9.3,2.7]]};
+const mk=(id,[A,B])=>{const l=Math.hypot(B[0]-A[0],B[1]-A[1]);return{id,c:[(A[0]+B[0])/2,0,-(A[1]+B[1])/2],a:[(B[0]-A[0])/l,-(B[1]-A[1])/l],w:l,h:2.4}};
+const it=(id,kind,p,x,y,a)=>({id,kind,parent:p,c:[x,-.15,-y],a,w:.75,h:2.1});
+const items=[it('bd','door','b2',1.1,3.6,[0,1]),it('k','opening','k2',5.2,1.8,[0,1]),it('s','door','w1',7.5,3.6,[1,0]),it('c','door','c4',8.85,2.25,[.707,-.707])];
+  for (const miss of [[], ['h0'], ['h1'], ['h2'], ['r1']]) {
+    const m = O.importRooms({ name: 'К', walls: Object.entries(L).filter(([k]) => !miss.includes(k)).map(([k, v]) => mk(k, v)), items }), S = m.map(x => O.compute(x).area);
+    assert.equal(m.length, 6, miss + ' ' + S); assert.ok(Math.abs(S.reduce((p, q) => p + q) - 62.9) < 2.5, miss + ' ' + S);
+  }
+});
+
+test('небольшой перекос стен выпрямляется, явно косая стена остаётся', () => {
+  const r = O.compute(O.importScan(scan([[0, 0], [2.2, 0], [2.2, 2], [0.2, 2]], 12)));      // боковая стена завалена на 6°
+  assert.ok(r.walls.every(w => Math.abs(w.u[0] * w.u[1]) < 1e-6)); assert.ok(Math.abs(r.area - 4.2) < 0.03, r.area); assert.ok(r.warnings.some(s => /принята прямой/.test(s)));
+  const d = O.compute(O.importScan(scan([[0, 0], [4, 0], [4, 3], [1, 3], [0, 2]], 12))); assert.equal(d.walls.filter(w => Math.abs(w.u[0] * w.u[1]) > 0.1).length, 1);
 });

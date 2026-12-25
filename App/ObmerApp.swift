@@ -30,6 +30,10 @@ struct ObjectList: View {
                             }
                         }
                     }
+                    .contextMenu {
+                        Button("Переименовать", systemImage: "pencil") { name = object.name; renaming = object }
+                        Button("Удалить проект", systemImage: "trash", role: .destructive) { deleting = object }
+                    }
                     .swipeActions(edge: .trailing) {
                         Button("Удалить") { deleting = object }.tint(.red)
                         Button("Имя") { name = object.name; renaming = object }.tint(.blue)
@@ -65,7 +69,7 @@ struct ObjectList: View {
             Button("Сохранить") { if !name.isEmpty { attempt { try store.renameObject(object.id, to: name) } } }
             Button("Отмена", role: .cancel) {}
         }
-        .alert("Удалить объект?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { object in
+        .alert("Удалить проект?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { object in
             Button("Удалить", role: .destructive) { store.deleteObject(object.id) }
             Button("Отмена", role: .cancel) {}
         } message: { object in

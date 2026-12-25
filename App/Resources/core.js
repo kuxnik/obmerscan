@@ -162,7 +162,7 @@ var Obmer = (function () {
       G = graph(segs);
     }
     function close(G, segs, soft) {
-      var D = G.dang.filter(function (d) { return !d.soft; }).slice(0, 14).concat(soft ? G.dang.filter(function (d) { return d.soft; }).slice(0, 60) : []), c = [], FAR = 3000, busy = {};
+      var D = G.dang.filter(function (d) { return !d.soft; }).slice(0, 14).concat(soft ? G.dang.filter(function (d) { return d.soft; }).slice(0, 60) : []), c = [], FAR = 5000, busy = {};
       G.big.forEach(function (f) { f.e.forEach(function (e) { busy[G.wallOf(e[0], e[1])] = 1; }); });
       D.forEach(function (d, i) {
         var hit = null;
@@ -176,7 +176,11 @@ var Obmer = (function () {
         D.forEach(function (q, j) {
           if (j <= i || (d.soft && q.soft)) return;
           var gap = hyp(sub(q.p, d.p));
-          if (gap > 80 && gap < FAR) c.push({ e: [[d.p, q.p]], l: gap });
+          if (gap > 80 && gap < FAR) {
+            var dx = Math.abs(q.p[0] - d.p[0]), dy = Math.abs(q.p[1] - d.p[1]), flat = Math.min(dx, dy) < 0.18 * Math.max(dx, dy);
+            c.push({ e: [[d.p, q.p]], l: flat ? gap : gap + 4000 });       // косая — только если иначе никак
+            if (!flat) [[d.p[0], q.p[1]], [q.p[0], d.p[1]]].forEach(function (X) { c.push({ e: [[d.p, X], [X, q.p]], l: dx + dy }); });
+          }
           var X = Math.abs(cross(d.u, q.u)) > 0.3 ? meet(d.p, d.u, q.p, q.u) : null;      // недостающий угол
           if (X) {
             var a = dot(sub(X, d.p), d.u), b = dot(sub(X, q.p), q.u);
@@ -186,11 +190,11 @@ var Obmer = (function () {
       });
       var best = null;
       c.sort(function (x, y) { return x.l - y.l; });
-      c = c.slice(0, 40);
+      c = c.slice(0, 60);
       var tries = c.map(function (x) { return { e: x.e, l: x.l }; });
-      c.forEach(function (x, i) { c.forEach(function (y, j) { if (j > i && x.l + y.l < 4500) tries.push({ e: x.e.concat(y.e), l: x.l + y.l }); }); });
+      c.forEach(function (x, i) { c.forEach(function (y, j) { if (j > i && x.l + y.l < 8000) tries.push({ e: x.e.concat(y.e), l: x.l + y.l }); }); });
       tries.sort(function (x, y) { return x.l - y.l; });
-      for (var i = 0; i < tries.length && i < 500; i++) {
+      for (var i = 0; i < tries.length && i < 1200; i++) {
         var T = graph(segs.concat(tries[i].e.map(function (e) { return { w: 1e6, a: e[0], b: e[1] }; })));
         if (T.big.length <= G.big.length) continue;
         var kept = G.big.every(function (f) { return T.big.some(function (q) { return Math.abs(q.area - f.area) < 0.02 * f.area && Math.abs(q.cx - f.cx) + Math.abs(q.cy - f.cy) < 100; }); });
@@ -209,7 +213,7 @@ var Obmer = (function () {
               return t > 0 && t < l;
             });
           });
-          return f.area < 60e6 && mine < 0.4 * per && (door || own > 2000);   // иначе это уступ фасада, а не комната
+          return f.area < 60e6 && mine < 0.3 * per && (door || own > 2000);   // иначе это уступ фасада, а не комната
         });
         if (!ok) continue;
         // лучше та достройка, что пускает в дело больше увиденных, но не замкнутых стен
@@ -374,6 +378,11 @@ var Obmer = (function () {
     });
 
     function build(chain, extra, drop, own) {
+      // Стены обычно ровные: небольшой перекос — ошибка скана, а не форма комнаты.
+      if (ortho) chain.forEach(function (w) {
+        var q = Math.round(w.ang / 90) * 90, d = Math.abs(w.ang - q);
+        if (d > 0 && d <= 10) { w.bent = d; w.ang = norm180(q); }
+      });
       // слить соседние куски одной плоскости, вставить уступы
       var changed = true, i, j;
       while (changed && chain.length > 3) {
@@ -418,7 +427,8 @@ var Obmer = (function () {
         P = corners(loop);
       }
       var N = loop.length, o = P[0];
-      var ids = {}, walls = loop.map(function (w, q) {
+      loop.forEach(function (w, q) { if (w.bent > 3) notes.push('Стена ' + (q + 1) + ' в скане отклонена на ' + fmt(w.bent, 0) + '\u00B0, принята прямой.'); });
+        var ids = {}, walls = loop.map(function (w, q) {
         var id = String(w.id);
         if (ids[id]) id += '_' + q;       // стена, разрезанная нишей, входит в контур дважды
         ids[id] = 1;
@@ -855,7 +865,7 @@ var Obmer = (function () {
     var rot = -Math.atan2(sy, sx) / RAD / 4;
     var walls = V.map(function (v, n) {
       var a = norm180(v.a + rot), q = Math.round(a / 90) * 90;
-      if (ortho && Math.abs(a - q) <= 3) a = norm180(q);
+      if (ortho && Math.abs(a - q) <= 6) a = norm180(q);
       return { id: 'f' + n, angle: a, scan: v.l, meas: null, t: null, added: false };
     });
     var ops = (raw.items || []).filter(function (o) { return walls[o.wall]; }).map(function (o, n) {

@@ -26,11 +26,16 @@ struct ObjectScreen: View {
     @State private var error: String? = nil
     @State private var pdf: URL? = nil
     @State private var choosing = false
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
     @State private var chosen: PdfPick? = nil
     @State private var building: FloorID? = nil
     @State private var model3D: BuildingFile? = nil
     @State private var info: String? = nil
 
+    private var title: String { store.objects.first { $0.id == object.id }?.name ?? object.name }
     private var files: [RoomFile] { store.rooms.filter { $0.object == object.id } }
 
     var body: some View {
@@ -47,9 +52,18 @@ struct ObjectScreen: View {
             case .roof: RoofTab(object: object)
             }
         }
-        .navigationTitle(store.objects.first { $0.id == object.id }?.name ?? object.name)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Переименовать", systemImage: "pencil") { name = title; renaming = true }
+                    Button("Удалить проект", systemImage: "trash", role: .destructive) { deleting = true }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Проект")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("3D", systemImage: "rotate.3d") { attempt { model3D = try store.building(object) } }
                     .disabled(files.isEmpty)
@@ -69,6 +83,17 @@ struct ObjectScreen: View {
             }
         }
         .quickLookPreview($pdf)
+        .alert("Имя проекта", isPresented: $renaming) {
+            TextField("Название", text: $name)
+            Button("Сохранить") { if !name.isEmpty { attempt { try store.renameObject(object.id, to: name) } } }
+            Button("Отмена", role: .cancel) {}
+        }
+        .alert("Удалить проект?", isPresented: $deleting) {
+            Button("Удалить", role: .destructive) { store.deleteObject(object.id); dismiss() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("«\(title)» удалится со всеми сканами, планами и крышей. Вернуть нельзя.")
+        }
         .sheet(isPresented: $choosing, onDismiss: {
             // PDF открывается после закрытия списка
             guard let pick = chosen else { return }
