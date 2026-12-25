@@ -17,7 +17,7 @@ jobs:
 
   ios:
     needs: tests
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # у arm64-машин бывает долгая очередь
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
