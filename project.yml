@@ -15,7 +15,7 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Обмер
-        CFBundleShortVersionString: "1.0"
+        CFBundleShortVersionString: "1.1"
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: ru
         NSCameraUsageDescription: Камера и лидар нужны, чтобы сканировать помещение и строить план.

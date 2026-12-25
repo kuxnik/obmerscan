@@ -32,6 +32,20 @@ var Obmer = (function () {
     return add(p, u, cross(sub(q, p), v) / d);
   }
   function hex(c) { return '#' + c.map(function (v) { return ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); }).join(''); }
+  // Камера снимает комнату темнее или желтее, чем видит глаз: самая светлая стена берётся за почти белую.
+  function tone(m) {
+    function rgb(h) { return [1, 3, 5].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
+    function lum(c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+    var W = m.walls.filter(function (w) { return w.color; });
+    if (!W.length) return;
+    var L = W.map(function (w) { return rgb(w.color); }).sort(function (a, b) { return lum(b) - lum(a); }), top = L[Math.min(1, L.length - 1)], y = Math.max(lum(top), 1);
+    var g = Math.max(1, Math.min(2.6, 215 / y)), k = top.map(function (v) { return g * (1 + 0.5 * (Math.max(0.7, Math.min(1.4, y / Math.max(v, 1))) - 1)); });
+    function fix(h) { var c = rgb(h).map(function (v, i) { return v * k[i]; }), z = Math.max(c[0], c[1], c[2]); return hex(z > 250 ? c.map(function (v) { return v * 250 / z; }) : c); }
+    var mid = hex(L[L.length >> 1]);
+    m.walls.forEach(function (w) { w.color = fix(w.color || mid); });      // не увиденная стена — как соседние
+    m.openings.forEach(function (o) { if (o.color) o.color = fix(o.color); });
+    if (m.floor3d) m.floor3d = fix(m.floor3d);
+  }
   function hash(s) {            // 64 бита двумя FNV, достаточно для ключей и GUID
     var a = 2166136261, b = 5381;
     for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 16777619); b = Math.imul(b, 33) ^ s.charCodeAt(i); }
@@ -385,8 +399,10 @@ var Obmer = (function () {
     var lost = (raw.items || []).filter(function (it) { return !seen[it.id]; }).length;
     if (lost && !faces.rooms.length) notes.push('Проёмов не привязано к контуру: ' + lost + '. Добавьте их вручную.');
     rooms.sort(function (x, y) { return y.area - x.area; });
+    rooms.forEach(function (x) { tone(x.model); });
     var names = {};
     return rooms.map(function (x, i) {
+      if (!x.label && x.model.openings.filter(function (o) { return o.kind !== 'window'; }).length >= 4) x.label = 'Коридор';
       var nm = x.label || (rooms.length > 1 ? (raw.name || 'Помещение') + '-' + (i + 1) : raw.name || 'Помещение');
       names[nm] = (names[nm] || 0) + 1;
       x.model.name = names[nm] > 1 ? nm + ' ' + names[nm] : nm;
@@ -1264,7 +1280,7 @@ var Obmer = (function () {
         if (q.open && q.first && w.e0 < 0) out.push({ poly: [at(0, 0), at(0, w.t), at(w.e0, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
         if (q.open && q.last && w.e1 > w.len) out.push({ poly: [at(w.len, 0), at(w.e1, w.t), at(w.len, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
         holes.concat([[w.h, w.h]]).forEach(function (h) {
-          if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5, sides: [w.color, null, bk && bk.color, null] });
+          if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5, sides: [w.color, w.color, bk && bk.color, w.color] });
           y = Math.max(y, h[1]);
         });
         q.ops.forEach(function (o) {

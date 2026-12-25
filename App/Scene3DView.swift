@@ -78,12 +78,12 @@ struct SceneBox: UIViewRepresentable {
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = 550
+        ambient.light?.intensity = 780
         root.addChildNode(ambient)
         let sun = SCNNode()
         sun.light = SCNLight()
         sun.light?.type = .directional
-        sun.light?.intensity = 650
+        sun.light?.intensity = 380
         sun.eulerAngles = SCNVector3(-1.0, 0.6, 0)
         root.addChildNode(sun)
     }

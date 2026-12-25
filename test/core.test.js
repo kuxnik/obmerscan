@@ -309,9 +309,15 @@ test('цвета со скана: у общей стены каждая стор
     s.walls.forEach(w => { if (w.id !== 'mid') return; const u = [w.a[0], -w.a[1]], n = [-u[1], u[0]], k = [Math.cos(T + Math.PI / 2), Math.sin(T + Math.PI / 2)], left = n[0] * k[0] + n[1] * k[1] > 0;
       w.l = left ? [0, 200, 0] : [200, 0, 0]; w.r = left ? [200, 0, 0] : [0, 200, 0]; });
     s.floor = []; for (let i = 0; i < 12; i++) { const x = 1 + i * 0.2, y = 1; s.floor.push([x * Math.cos(T) - y * Math.sin(T), -(x * Math.sin(T) + y * Math.cos(T)), 120, 80, 40]); }
-    const m = O.importRooms(s), mid = m.map(x => x.walls.find(w => w.id.startsWith('mid')).color); assert.deepEqual(mid, ['#c80000', '#00c800']);
-    assert.equal(m[0].floor3d, '#785028'); assert.equal(m[1].floor3d, undefined);
-    const f = { floors: [{ name: '', rooms: m }] }, c = O.scene(f).groups.map(g => g.c); for (const x of ['#c80000', '#00c800', '#785028', 'floor', 'cap']) assert.ok(c.includes(x), x + ' ' + c);
+    const m = O.importRooms(s), mid = m.map(x => x.walls.find(w => w.id.startsWith('mid')).color); const ch = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)); assert.ok(ch(mid[0])[0] > 150 && ch(mid[0])[1] < 10 && ch(mid[1])[1] > 150 && ch(mid[1])[0] < 10, mid.join());
+    assert.ok(m[0].floor3d && !m[1].floor3d);
+    const f = { floors: [{ name: '', rooms: m }] }, c = O.scene(f).groups.map(g => g.c); for (const x of [mid[0], mid[1], m[0].floor3d, 'floor', 'cap']) assert.ok(c.includes(x), x + ' ' + c);
     assert.ok(O.scene({ ...f, plain: true }).groups.every(g => g.c[0] !== '#'));
   }
+});
+
+test('тёмная съёмка осветляется, порядок яркости сохраняется, невидимая стена как соседние', () => {
+  const s = scan(RECT); s.walls.forEach((w, i) => { if (i < 3) { w.l = w.r = [[90, 80, 60], [85, 78, 62], [40, 30, 25]][i]; } });
+  const m = O.importScan(s), v = m.walls.map(w => parseInt(w.color.substr(3, 2), 16)).sort((a, b) => a - b); assert.equal(v.length, 4);
+  assert.ok(v[3] > 180 && v[0] < 110 && v[0] > 50, v.join()); assert.ok(O.importScan(scan(RECT)).walls.every(w => !w.color));
 });
