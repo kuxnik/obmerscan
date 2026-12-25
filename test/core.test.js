@@ -201,6 +201,7 @@ function clash(walls) {
   const inW = (w, p) => { const v = [p[0] - w.a[0], p[1] - w.a[1]], x = v[0] * w.u[0] + v[1] * w.u[1], y = v[0] * w.out[0] + v[1] * w.out[1]; return y > 12 && y < w.t - 12 && x > w.e0 * y / w.t + 15 && x < w.len + (w.e1 - w.len) * y / w.t - 15; };
   const xs = walls.flatMap(w => [w.a[0], w.a[0] + w.u[0] * w.len]), ys = walls.flatMap(w => [w.a[1], w.a[1] + w.u[1] * w.len]);
   let n = 0; for (let x = Math.min(...xs) - 300; x < Math.max(...xs) + 300; x += 23) for (let y = Math.min(...ys) - 300; y < Math.max(...ys) + 300; y += 23) if (walls.filter(w => inW(w, [x, y])).length > 1) n++;
+  clash.area = n * 23 * 23 / 1e6;      // м2; у косых углов допустимы мелкие зацепы
   return n > 0;
 }
 test('стыковка сканов по двери: любой поворот, зазор равен толщине, дверь одна', () => {
@@ -272,4 +273,31 @@ test('небольшой перекос стен выпрямляется, яв�
   const r = O.compute(O.importScan(scan([[0, 0], [2.2, 0], [2.2, 2], [0.2, 2]], 12)));      // боковая стена завалена на 6°
   assert.ok(r.walls.every(w => Math.abs(w.u[0] * w.u[1]) < 1e-6)); assert.ok(Math.abs(r.area - 4.2) < 0.03, r.area); assert.ok(r.warnings.some(s => /принята прямой/.test(s)));
   const d = O.compute(O.importScan(scan([[0, 0], [4, 0], [4, 3], [1, 3], [0, 2]], 12))); assert.equal(d.walls.filter(w => Math.abs(w.u[0] * w.u[1]) > 0.1).length, 1);
+});
+
+// Комнаты вокруг коридора с двумя косыми дверями, как в настоящей квартире. Стены общие, без толщины.
+function aroundHall() {
+  const H = [[0, 0], [0, 1335], [3946, 1335], [3946, 2305], [6305, 2305], [6305, 1730], [7822, 213], [7822, -1898], [6768, -1898], [5812, -942], [4051, -942], [4051, 0]];
+  const rooms = { 'Коридор': H, 'Кухня': [[3946, 2305], [3946, 5909], [6358, 5909], [6358, 2305]],
+    'Большая': [[6305, 2305], [6305, 5909], [9560, 5909], [9560, 647], [7388, 647], [6305, 1730]],
+    'Ванная': [[7388, 647], [9500, 647], [9500, -1140], [7822, -1140], [7822, 213]], 'Туалет': [[7822, -1140], [9500, -1140], [9500, -1898], [7822, -1898]],
+    'Спальня': [[6768, -1898], [10022, -1898], [10022, -5080], [6768, -5080]], 'Детская': [[4051, -942], [5812, -942], [6768, -1898], [6768, -5080], [4051, -5080]] };
+  const doors = { 'Коридор': [[5, 'A'], [6, 'B'], [8, 'C']], 'Большая': [[4, 'A']], 'Ванная': [[3, 'B']], 'Детская': [[1, 'C']] }, mid = { A: [6800, 1235], B: [7822, -500], C: [6290, -1420] };
+  return Object.entries(rooms).map(([name, P]) => {
+    const walls = P.map((a, i) => { const b = P[(i + 1) % P.length]; return { id: name + i, angle: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, scan: Math.hypot(b[0] - a[0], b[1] - a[1]), meas: null, t: null, added: false }; });
+    const openings = (doors[name] || []).map(([i, k]) => ({ id: name + k, wall: name + i, kind: 'door', off: Math.hypot(mid[k][0] - P[i][0], mid[k][1] - P[i][1]) - 350, w: 700, h: 2050, sill: 0, checked: true, hinge: 'start', swing: 'in' }));
+    return { v: 1, name, height: { scan: 2400, meas: null }, scale: 50, walls, openings, extra: [], notes: [], pos: { scan: 's', x: P[0][0], y: P[0][1] }, rid: name };
+  });
+}
+test('квартира вокруг коридора: стены не двоятся, каждая дверь одна, размеры комнат те же', () => {
+  const m = aroundHall(), g = O.assemble(m); assert.equal(g.clusters, 1);
+  assert.equal(g.walls.flatMap(w => w.ops).length, 3); clash(g.walls); assert.ok(clash.area < 0.12, 'стены накладываются: ' + clash.area); assert.deepEqual(g.warnings, []);
+  m.forEach((x, i) => assert.ok(Math.abs(g.rooms[i].area - O.compute(x).area) < 1e-9));
+});
+test('широкая мелкая ниша у окна входит в комнату, обрезки в углах убираются', () => {
+  const s = scan([[0, 0], [5, 0], [5, 2.8], [4.8, 3], [0, 3]], 9), a = 9 * Math.PI / 180, T = (x, y) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  const W = (id, p, q) => { const A = T(...p), B = T(...q), L = Math.hypot(B[0] - A[0], B[1] - A[1]); return { id, c: [(A[0] + B[0]) / 2, 0, -(A[1] + B[1]) / 2], a: [(B[0] - A[0]) / L, -(B[1] - A[1]) / L], w: L, h: 2.7 }; };
+  s.walls.push(W('back', [1, -0.55], [3.4, -0.55]), W('j1', [1, 0], [1, -0.55]), W('j2', [3.4, -0.55], [3.4, 0])); const c = T(2.2, 0), d = T(1, 0);
+  s.items.push({ id: 'n', kind: 'opening', parent: 'w0', c: [c[0], -0.2, -c[1]], a: [d[0], -d[1]], w: 2.35, h: 2.2 });
+  const m = O.importRooms(s); assert.equal(m.length, 1); const r = O.compute(m[0]); assert.ok(Math.abs(r.area - 16.32) < 0.03, r.area); assert.equal(r.walls.length, 8);
 });

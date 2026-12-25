@@ -132,7 +132,7 @@ struct Plan: Decodable {
 
 // MARK: - Скан для передачи в ядро (метры, оси ARKit)
 
-struct ScanSurface: Codable {
+struct ScanSurface: Codable, Equatable {
     var id: String
     var kind: String?
     var parent: String?
@@ -143,7 +143,7 @@ struct ScanSurface: Codable {
     var curved: Bool?
 }
 
-struct ScanInput: Codable {
+struct ScanInput: Codable, Equatable {
     var name: String
     var walls: [ScanSurface]
     var items: [ScanSurface]
@@ -151,7 +151,7 @@ struct ScanInput: Codable {
 }
 
 /// Назначение комнаты, которое определил RoomPlan (спальня, кухня…).
-struct ScanSection: Codable {
+struct ScanSection: Codable, Equatable {
     var label: String
     var c: [Double]
 }

@@ -197,9 +197,9 @@ final class Store: ObservableObject {
 
     /// Комнаты, снятые одним сканом с этой (вместе с ней самой).
     private func siblings(_ id: String, _ object: String) -> [String] {
-        func raw(_ id: String) -> Data? { try? Data(contentsOf: folder(id).appendingPathComponent("scan.json")) }
-        guard let mine = raw(id) else { return [] }
-        return rooms.filter { $0.object == object && !$0.outside && raw($0.id) == mine }.map(\.id)
+        // сравниваются стены, а не байты файла: порядок полей в JSON у копий разный
+        guard let mine = scan(id)?.walls else { return [] }
+        return rooms.filter { $0.object == object && !$0.outside && ($0.id == id || scan($0.id)?.walls == mine) }.map(\.id)
     }
 
     /// Строит планы из скана заново на месте старых. Возвращает, сколько комнат стало.
@@ -207,7 +207,12 @@ final class Store: ObservableObject {
     func refresh(_ room: RoomFile) throws -> Int {
         guard let scan = scan(room.id) else { throw CoreError(text: "У комнаты «\(room.name)» нет исходного скана.") }
         let old = siblings(room.id, room.object)
-        let models = try Core.shared.models(from: scan, old: old.map { try load($0) })
+        // из копий одной комнаты выбирается та, где больше ручной работы
+        func work(_ m: RoomModel) -> Int {
+            m.walls.filter { $0.meas != nil }.count + m.walls.filter { $0.t != nil }.count + m.openings.filter(\.checked).count
+                + (m.joins?.count ?? 0) + (m.height.meas == nil ? 0 : 1)
+        }
+        let models = try Core.shared.models(from: scan, old: old.map { try load($0) }.sorted { work($0) > work($1) })
         for var model in models {
             if let id = model.rid, old.contains(id) {
                 try save(model, id: id)

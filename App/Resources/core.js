@@ -228,17 +228,18 @@ var Obmer = (function () {
     }
     var nodes = G.nodes, faces = G.faces, wallOf = G.wallOf, big = G.big, drop = {};
     // ниша: малый контур, открытый в комнату широким проёмом, присоединяется к ней
-    faces.filter(function (f) { return f.area < 1e6; }).forEach(function (f) {
+    faces.filter(function (f) { return f.area < 3e6; }).sort(function (x, y) { return x.area - y.area; }).forEach(function (f) {
       for (var i = 0; i < f.e.length; i++) {
         var p = f.e[i][0], q = f.e[i][1], w = wallOf(p, q), l = hyp(sub(nodes[p], nodes[q]));
         if (w < 0) continue;
         var op = items.filter(function (it) { return it.kind === 'opening' && it.parent === W[w].id && it.w * 1000 > 0.6 * l; })[0];
-        if (!op) continue;
-        for (var r = 0; r < big.length; r++) for (var k = 0; k < big[r].e.length; k++)
+        if (!op || (f.area >= 1e6 && f.area / l > 800)) continue;
+        for (var r = 0; r < big.length; r++) if (big[r] !== f && big[r].area > f.area) for (var k = 0; k < big[r].e.length; k++)
           if (big[r].e[k][0] === q && big[r].e[k][1] === p) {
             var rest = f.e.slice(i + 1).concat(f.e.slice(0, i));
             Array.prototype.splice.apply(big[r].e, [k, 1].concat(rest));
             (big[r].drop = big[r].drop || {})[op.id] = 1;
+            if (big.indexOf(f) >= 0) big.splice(big.indexOf(f), 1);
             return;
           }
       }
@@ -383,6 +384,11 @@ var Obmer = (function () {
         var q = Math.round(w.ang / 90) * 90, d = Math.abs(w.ang - q);
         if (d > 0 && d <= 10) { w.bent = d; w.ang = norm180(q); }
       });
+      // короткий косой обрезок без двери и окна — огрех в углу
+      if (ortho) for (var z = chain.length - 1; z >= 0 && chain.length > 4; z--) {
+        var c0 = chain[z], q0 = Math.abs(c0.ang - Math.round(c0.ang / 90) * 90);
+        if (c0.len < 450 && q0 > 10 && !(raw.items || []).some(function (it) { return it.parent && c0.ids.indexOf(it.parent) >= 0; })) chain.splice(z, 1);
+      }
       // слить соседние куски одной плоскости, вставить уступы
       var changed = true, i, j;
       while (changed && chain.length > 3) {
@@ -391,7 +397,7 @@ var Obmer = (function () {
           var A = chain[i]; j = (i + 1) % chain.length; var B = chain[j];
           if (Math.abs(norm180(A.ang - B.ang)) > 5) continue;
           var u = dirOf(A.ang), off = cross(u, sub(B.c, A.c));
-          if (Math.abs(off) >= 30) continue;
+          if (Math.abs(off) >= 60) continue;
           var t = A.len + B.len;
           chain[i] = { id: A.id, ids: A.ids.concat(B.ids), ang: A.ang, len: t, added: A.added && B.added,
                        c: [(A.c[0] * A.len + B.c[0] * B.len) / t, (A.c[1] * A.len + B.c[1] * B.len) / t] };
@@ -1355,7 +1361,7 @@ var Obmer = (function () {
   function assemble(models) {
     var warn = [], rooms = models.filter(function (m) { return !m.outside; }).map(function (m, i) {
       var r = compute(m), p = m.pos || { scan: 'solo' + i, x: 0, y: 0 };
-      return { m: m, r: r, key: p.scan, rid: m.rid || String(i), at: [p.x, p.y], placed: false };
+      return { m: m, r: r, key: p.scan, rid: m.rid || String(i), at: [p.x, p.y] };
     });
     function world(R, p) { return add(p, R.at); }
     function shared(A, B, lo, hi) {           // стены друг против друга с зазором lo..hi
@@ -1370,25 +1376,28 @@ var Obmer = (function () {
     }
     var pairs = [], i, j;
     for (i = 0; i < rooms.length; i++) for (j = i + 1; j < rooms.length; j++) if (rooms[i].key === rooms[j].key)
-      shared(rooms[i], rooms[j], -80, 80).forEach(function (x) { pairs.push({ A: rooms[i], B: rooms[j], a: x.a, b: x.b, t: x.a.tKnown ? x.a.t : x.b.t }); });
-    rooms.forEach(function (R) {
-      if (R.placed) return;
-      R.placed = true;
-      var queue = [R];
-      while (queue.length) {
-        var Q = queue.shift();
-        if (!Q.at0) Q.at0 = Q.at;
-        pairs.forEach(function (x) {
-          var other = x.A === Q ? x.B : x.B === Q ? x.A : null;
-          if (!other || other.placed) return;
-          var w = x.A === Q ? x.a : x.b, o = x.A === Q ? x.b : x.a;
-          var d = dot(sub(add(o.a, other.at), add(w.a, Q.at0)), w.out);   // зазор между гранями станет ровно t
-          other.at0 = other.at;
-          other.at = add(add(other.at, sub(Q.at, Q.at0)), w.out, x.t - d);
-          other.placed = true; queue.push(other);
-        });
+      shared(rooms[i], rooms[j], -80, 80).forEach(function (x) { pairs.push({ A: rooms[i], B: rooms[j], a: x.a, b: x.b, over: x.over, t: x.a.tKnown ? x.a.t : x.b.t }); });
+    // Неизвестные — сдвиги комнат; каждая общая стена просит зазор t. Косые и прямые стены учитываются вместе.
+    (function () {
+      var n = rooms.length * 2, M = [], i, j, k;
+      for (i = 0; i < n; i++) { M.push([]); for (j = 0; j <= n; j++) M[i].push(i === j ? 1e-6 : 0); }
+      function eq(A, B, d, v, w) {            // (сдвиг B − сдвиг A)·d = v
+        var c = [[A * 2, -d[0]], [A * 2 + 1, -d[1]], [B * 2, d[0]], [B * 2 + 1, d[1]]];
+        c.forEach(function (p) { c.forEach(function (q) { M[p[0]][q[0]] += w * p[1] * q[1]; }); M[p[0]][n] += w * p[1] * v; });
       }
-    });
+      pairs.forEach(function (x) {
+        var A = rooms.indexOf(x.A), B = rooms.indexOf(x.B), g = dot(sub(world(x.B, x.b.b), world(x.A, x.a.a)), x.a.out), w = x.over / 1000 * (x.a.tKnown || x.b.tKnown ? 10 : 1);
+        eq(A, B, x.a.out, x.t - g, w); eq(A, B, x.a.u, 0, 0.001 * w);
+      });
+      for (i = 0; i < n; i++) {
+        var p = i;
+        for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+        var z = M[i]; M[i] = M[p]; M[p] = z;
+        for (j = 0; j < n; j++) if (j !== i) { var f = M[j][i] / M[i][i]; if (f) for (k = i; k <= n; k++) M[j][k] -= f * M[i][k]; }
+      }
+      rooms.forEach(function (R, q) { R.at = add(R.at, [M[2 * q][n] / M[2 * q][2 * q], M[2 * q + 1][n] / M[2 * q + 1][2 * q + 1]]); });
+      pairs.forEach(function (x) { x.t = Math.max(50, Math.round(dot(sub(world(x.B, x.b.b), world(x.A, x.a.a)), x.a.out))); });
+    })();
     // стыковка сканов
     var seen = {}, clusters = [];
     rooms.forEach(function (R) { (seen[R.key] = seen[R.key] || (clusters.push([]), clusters[clusters.length - 1])).push(R); });
@@ -1447,7 +1456,6 @@ var Obmer = (function () {
       if (cuts[k(keepA ? x.A : x.B, keepA ? x.a : x.b)]) keepA = !keepA;
       var K = keepA ? x.A : x.B, kw = keepA ? x.a : x.b, D = keepA ? x.B : x.A, dw = keepA ? x.b : x.a;
       if (cuts[k(K, kw)] || thick[k(D, dw)]) return;
-      if (Math.abs(dot(sub(world(D, dw.a), world(K, kw.a)), kw.out) - x.t) > 60) return;     // кольцо комнат не сошлось: оставить обе
       var s0 = dot(sub(world(K, kw.b), world(D, dw.a)), dw.u);
       (cuts[k(D, dw)] = cuts[k(D, dw)] || []).push({ R: K, w: kw, lo: s0 - x.t, hi: s0 + kw.len + x.t });
       thick[k(K, kw)] = x.t;
@@ -1496,7 +1504,7 @@ var Obmer = (function () {
     });
     var cnt = { door: 0, window: 0, opening: 0 };        // сквозная нумерация проёмов этажа
     walls.forEach(function (w) { w.ops.sort(function (x, y) { return x.off - y.off; }).forEach(function (o) { o.mark = KIND[o.kind] + (++cnt[o.kind]); }); });
-    return { walls: walls, clusters: clusters.length, warnings: warn,
+    return { walls: walls, clusters: clusters.length, warnings: warn.filter(function (x, i) { return warn.indexOf(x) === i; }),
              pieces: clusters.map(function (c) { return c.map(function (R) { return R.rid; }); }),
              rooms: rooms.map(function (R) {
                return { rid: R.rid, name: R.m.name, area: R.r.area, h: R.r.height, hKnown: R.r.heightMeasured, poly: R.r.corners.map(function (p) { return world(R, p); }),
