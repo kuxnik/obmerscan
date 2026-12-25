@@ -15,6 +15,7 @@ struct Wall: Codable, Identifiable, Equatable {
     var meas: Double?
     var t: Double?
     var added: Bool
+    var color: String? = nil
 }
 
 enum OpeningKind: String, Codable, CaseIterable, Identifiable {
@@ -40,6 +41,7 @@ struct Opening: Codable, Identifiable, Equatable {
     var checked: Bool
     var hinge: String
     var swing: String
+    var color: String? = nil
 }
 
 /// Место комнаты в координатах скана: комнаты с одним scan стоят относительно друг друга как в жизни.
@@ -71,6 +73,7 @@ struct RoomModel: Codable, Equatable {
     var object: String? = nil
     var floor: Int? = nil
     var pos: RoomPosition? = nil
+    var floor3d: String? = nil
     var rid: String? = nil
     var joins: [RoomJoin]? = nil
 
@@ -141,6 +144,8 @@ struct ScanSurface: Codable, Equatable {
     var w: Double
     var h: Double
     var curved: Bool?
+    var l: [Int]? = nil     // цвет слева и справа от направления стены
+    var r: [Int]? = nil
 }
 
 struct ScanInput: Codable, Equatable {
@@ -148,6 +153,7 @@ struct ScanInput: Codable, Equatable {
     var walls: [ScanSurface]
     var items: [ScanSurface]
     var sections: [ScanSection]? = nil
+    var floor: [[Double]]? = nil       // x, z, r, g, b
 }
 
 /// Назначение комнаты, которое определил RoomPlan (спальня, кухня…).
@@ -232,6 +238,9 @@ struct BuildingFile: Codable {
     var roof: RoofModel? = nil
     var mode: String = "iso"
     var pick: PdfPick? = nil
+    var plain: Bool? = nil      // 3D в условных цветах
+
+    var colored: Bool { floors.contains { $0.rooms.contains { r in r.floor3d != nil || r.walls.contains { $0.color != nil } } } }
 }
 
 /// Какие листы печатать. Общий обмерный лист этажа первый, остальное по запросу.

@@ -31,6 +31,7 @@ var Obmer = (function () {
     if (Math.abs(d) < 1e-6) return null;
     return add(p, u, cross(sub(q, p), v) / d);
   }
+  function hex(c) { return '#' + c.map(function (v) { return ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); }).join(''); }
   function hash(s) {            // 64 бита двумя FNV, достаточно для ключей и GUID
     var a = 2166136261, b = 5381;
     for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 16777619); b = Math.imul(b, 33) ^ s.charCodeAt(i); }
@@ -274,7 +275,7 @@ var Obmer = (function () {
       var u = [w.a[0], -w.a[1]], l = hyp(u) || 1;
       return { id: w.id, ids: [w.id], c: [w.c[0] * 1000, -w.c[2] * 1000],
                ang: Math.atan2(u[1] / l, u[0] / l) / RAD, len: w.w * 1000,
-               h: w.h * 1000, y: w.c[1] * 1000, curved: !!w.curved };
+               h: w.h * 1000, y: w.c[1] * 1000, curved: !!w.curved, u0: [u[0] / l, u[1] / l], l: w.l, r: w.r };
     });
     if (W.length < 3) throw new Error('Найдено меньше трёх стен. Повторите сканирование.');
     if (W.some(function (w) { return w.curved; }))
@@ -346,6 +347,21 @@ var Obmer = (function () {
 
     // общий ключ скана: комнаты с одним ключом стоят в общих координатах
     var scanKey = hash((raw.walls || []).map(function (w) { return w.id + w.c.join() + w.w; }).join('|'));
+    // цвет стены со стороны комнаты: l и r — слева и справа от направления стены в скане
+    var paint = {};
+    W.forEach(function (w) { if (w.l || w.r) paint[w.id] = { u: turn(w.u0), l: w.l, r: w.r }; });
+    function sideColor(w) {
+      for (var i = 0; i < (w.ids || []).length; i++) {
+        var p = paint[w.ids[i]], c = p && (dot(p.u, dirOf(w.ang)) > 0 ? p.r : p.l);     // контур по часовой: комната справа
+        if (c) return hex(c);
+      }
+      return undefined;
+    }
+    function floorColor(P) {
+      var c = [[], [], []];
+      (raw.floor || []).forEach(function (f) { if (inside(P, turn([f[0] * 1000, -f[1] * 1000]))) for (var i = 0; i < 3; i++) c[i].push(f[2 + i]); });
+      return c[0].length < 5 ? undefined : hex(c.map(function (a) { return a.sort(function (x, y) { return x - y; })[a.length >> 1]; }));
+    }
     var known = {};
     W.forEach(function (w) { known[w.id] = 1; });
     var LABEL = { bedroom: 'Спальня', kitchen: 'Кухня', livingRoom: 'Гостиная', bathroom: 'Санузел', diningRoom: 'Столовая' };
@@ -439,7 +455,7 @@ var Obmer = (function () {
         if (ids[id]) id += '_' + q;       // стена, разрезанная нишей, входит в контур дважды
         ids[id] = 1;
         var L = dot(sub(P[(q + 1) % N], P[q]), dirOf(w.ang));
-        return { id: id, angle: w.ang, scan: L, meas: null, t: null, added: !!w.added };
+        return { id: id, color: sideColor(w), angle: w.ang, scan: L, meas: null, t: null, added: !!w.added };
       });
       if (walls.some(function (w) { return w.scan < 10; }))
         notes.push('Есть очень короткий или вывернутый участок контура. Проверьте план по месту.');
@@ -468,12 +484,12 @@ var Obmer = (function () {
         if (w < 100) return;
         var sill = Math.round(it.c[1] * 1000 - h / 2 - floor);
         if (it.kind !== 'window' && sill < 100) { h += sill; sill = 0; }
-        ops.push({ id: String(it.id), wall: walls[at].id, kind: it.kind, off: off, w: w, h: h, sill: Math.max(0, sill),
+        ops.push({ id: String(it.id), wall: walls[at].id, kind: it.kind, off: off, w: w, h: h, sill: Math.max(0, sill), color: it.l || it.r ? hex(it.l || it.r) : undefined,
                    checked: false, hinge: 'start', swing: 'in' });
         if (it.kind === 'opening' && w > 0.8 * len && Math.abs(norm180(walls[at].angle * 4)) > 20)
           notes.push('Стена ' + (at + 1) + ' — косой проём во всю длину: так сканер замыкает открытый проход. Проверьте по месту.');
       });
-      return { area: Math.abs(areaOf(P)), label: labelOf(P), model: { v: 1, name: '', height: { scan: height, meas: null }, scale: 50,
+      return { area: Math.abs(areaOf(P)), label: labelOf(P), model: { v: 1, name: '', floor3d: floorColor(P), height: { scan: height, meas: null }, scale: 50,
                walls: walls, openings: ops,
                extra: extra.map(function (w) { var e = ends(w); return sub(e[0], o).concat(sub(e[1], o)); }),
                notes: notes, pos: { scan: scanKey, x: o[0], y: o[1] } } };
@@ -539,7 +555,7 @@ var Obmer = (function () {
       if (Math.abs(res) >= 3) warn.push('Стена ' + (q + 1) + ': промеры не сходятся на ' + Math.abs(res) + ' мм.');
       if (num(w.meas) && Math.abs(w.meas - w.scan) > Math.max(100, 0.05 * w.scan))
         warn.push('Стена ' + (q + 1) + ': промер отличается от скана на ' + Math.round(Math.abs(w.meas - w.scan)) + ' мм. Нет ли опечатки?');
-      return { id: w.id, n: q + 1, a: A, b: B, u: u, out: [-u[1], u[0]], len: Math.round(len),
+      return { id: w.id, color: w.color, n: q + 1, a: A, b: B, u: u, out: [-u[1], u[0]], len: Math.round(len),
                t: num(w.t) ? w.t : DEFAULT_T, tKnown: num(w.t), measured: num(w.meas), residual: res };
     });
     // внешний контур
@@ -567,7 +583,7 @@ var Obmer = (function () {
         else if (x.off < prev) warn.push(mark + ' накладывается на соседний проём.');
         prev = Math.max(prev, x.off + ow);
         holes += ow * o.h;
-        ops.push({ id: o.id, mark: mark, name: KIND_NAME[o.kind], kind: o.kind, wall: w.id, wallN: w.n, off: x.off,
+        ops.push({ id: o.id, mark: mark, name: KIND_NAME[o.kind], kind: o.kind, wall: w.id, wallN: w.n, color: o.color, off: x.off,
                    w: ow, h: o.h, sill: o.sill, checked: !!o.checked, hinge: o.hinge, swing: o.swing });
       });
     });
@@ -1186,8 +1202,9 @@ var Obmer = (function () {
     return { prims: p, bounds: bounds(p), pieces: g.pieces, warnings: g.warnings };
   }
   // куски стены между краями проёмов: внутренняя грань a0..a1, наружная b0..b1
-  function strips(w) {
+  function strips(w, more) {
     var bp = [0, w.len], out = [];
+    (more || []).forEach(function (b) { bp.push(Math.max(0, Math.min(w.len, b.lo)), Math.max(0, Math.min(w.len, b.hi))); });
     w.ops.forEach(function (o) { [o.off, o.off + o.w].forEach(function (v) { bp.push(Math.max(0, Math.min(w.len, v))); }); });
     bp.sort(function (a, b) { return a - b; });
     for (var i = 0; i + 1 < bp.length; i++) {
@@ -1240,18 +1257,19 @@ var Obmer = (function () {
     var out = [], z = 0;
     function wall(w, z0) {
       function at(x, y) { return [w.a[0] + w.u[0] * x + w.out[0] * y, w.a[1] + w.u[1] * x + w.out[1] * y]; }
-      strips(w).forEach(function (q) {
+      strips(w, w.back).forEach(function (q) {
+        var mid = (q.a0 + q.a1) / 2, bk = (w.back || []).filter(function (x) { return x.lo < mid && x.hi > mid; })[0];
         var holes = q.ops.map(function (o) { return [Math.max(0, o.sill), Math.min(w.h, o.sill + o.h)]; }).sort(function (a, b) { return a[0] - b[0]; }), y = 0;
         var poly = [at(q.a0, 0), at(q.a1, 0), at(q.b1, w.t), at(q.b0, w.t)];
         if (q.open && q.first && w.e0 < 0) out.push({ poly: [at(0, 0), at(0, w.t), at(w.e0, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
         if (q.open && q.last && w.e1 > w.len) out.push({ poly: [at(w.len, 0), at(w.e1, w.t), at(w.len, w.t)], z: z0, h: w.h, c: 'wall', cap: true });
         holes.concat([[w.h, w.h]]).forEach(function (h) {
-          if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5 });
+          if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5, sides: [w.color, null, bk && bk.color, null] });
           y = Math.max(y, h[1]);
         });
         q.ops.forEach(function (o) {
           if (o.kind === 'opening') return;
-          out.push({ poly: [at(q.a0, w.t / 2 - 25), at(q.a1, w.t / 2 - 25), at(q.a1, w.t / 2 + 25), at(q.a0, w.t / 2 + 25)], z: z0 + o.sill, h: Math.min(o.h, w.h - o.sill), c: o.kind });
+          out.push({ poly: [at(q.a0, w.t / 2 - 25), at(q.a1, w.t / 2 - 25), at(q.a1, w.t / 2 + 25), at(q.a0, w.t / 2 + 25)], z: z0 + o.sill, h: Math.min(o.h, w.h - o.sill), c: o.kind, color: o.color });
         });
       });
     }
@@ -1259,7 +1277,7 @@ var Obmer = (function () {
       if (!fl.rooms.length) return;
       var g = assemble(fl.rooms);
       g.walls.forEach(function (w) { wall(w, z); });
-      g.rooms.forEach(function (r) { out.push({ poly: r.poly.slice().reverse(), z: z - 30, h: 30, c: 'floor' }); });
+      g.rooms.forEach(function (r) { out.push({ poly: r.poly.slice().reverse(), z: z - 30, h: 30, c: 'floor', color: r.floor3d }); });
       z += Math.max.apply(null, g.rooms.map(function (r) { return r.h; })) + 300;
     });
     var gap = 0, faces = [];
@@ -1313,12 +1331,12 @@ var Obmer = (function () {
     var g = solids(f), groups = {}, lo = [1e18, 1e18, 1e18], hi = [-1e18, -1e18, -1e18];
     function tri(c, a, b, d) { var v = groups[c] = groups[c] || []; [a, b, d].forEach(function (p) { for (var i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); } v.push(p); }); }
     g.solids.forEach(function (s) {
-      var P = s.poly, a = s.z, b = s.z + s.h;
+      var P = s.poly, a = s.z, b = s.z + s.h, own = f.plain || !s.color ? s.c : (s.c === 'window' ? 'window' : '') + s.color;
       earcut(P).forEach(function (t) {
-        tri(s.cap ? 'cap' : s.c, P[t[0]].concat(b), P[t[1]].concat(b), P[t[2]].concat(b));
-        tri(s.c, P[t[2]].concat(a), P[t[1]].concat(a), P[t[0]].concat(a));
+        tri(s.cap ? 'cap' : own, P[t[0]].concat(b), P[t[1]].concat(b), P[t[2]].concat(b));
+        tri(own, P[t[2]].concat(a), P[t[1]].concat(a), P[t[0]].concat(a));
       });
-      P.forEach(function (p, i) { var q = P[(i + 1) % P.length]; tri(s.c, p.concat(a), q.concat(a), q.concat(b)); tri(s.c, p.concat(a), q.concat(b), p.concat(b)); });
+      P.forEach(function (p, i) { var q = P[(i + 1) % P.length], c = !f.plain && s.sides && s.sides[i] || own; tri(c, p.concat(a), q.concat(a), q.concat(b)); tri(c, p.concat(a), q.concat(b), p.concat(b)); });
     });
     g.faces.forEach(function (x) { for (var i = 1; i + 1 < x.p.length; i++) tri(x.c, x.p[0], x.p[i], x.p[i + 1]); });
     var c = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0];
@@ -1479,11 +1497,11 @@ var Obmer = (function () {
           if (f[1] - f[0] < 50 && cuts[id]) return;
           var x0 = f[0], len = f[1] - x0, a0 = x0 > 0 ? 0 : e0, a1 = f[1] < w.len ? len : e1 - x0;
           if (a1 - a0 < 10) return;
-          var W = { id: id + (n ? '~' + n : ''), name: R.m.name + ', стена ' + w.n, a: add(world(R, w.a), w.u, x0), u: w.u, out: w.out, len: len, t: t, tKnown: w.tKnown || !!thick[id] && t !== w.t, e0: a0, e1: a1, h: R.r.height, ops: [] };
+          var W = { id: id + (n ? '~' + n : ''), name: R.m.name + ', стена ' + w.n, a: add(world(R, w.a), w.u, x0), u: w.u, out: w.out, len: len, t: t, tKnown: w.tKnown || !!thick[id] && t !== w.t, e0: a0, e1: a1, h: R.r.height, color: w.color, back: [], ops: [] };
           R.r.openings.forEach(function (o) {
             if (o.wall !== w.id || o.off + o.w / 2 < f[0] || o.off + o.w / 2 > f[1]) return;
             var y0 = Math.max(0, o.off - x0), y1 = Math.min(len, o.off + o.w - x0);
-            W.ops.push({ mark: o.mark, kind: o.kind, off: y0, w: y1 - y0, h: o.h, sill: o.sill, hinge: o.hinge, swing: o.swing });
+            W.ops.push({ mark: o.mark, kind: o.kind, off: y0, w: y1 - y0, h: o.h, sill: o.sill, color: o.color, hinge: o.hinge, swing: o.swing });
           });
           walls.push(W); byKey[W.id] = W;
         });
@@ -1491,13 +1509,19 @@ var Obmer = (function () {
     });
     rooms.forEach(function (R) {              // проёмы с убранной стороны переносятся на общую стену
       R.r.walls.forEach(function (w) {
+        (cuts[k(R, w)] || []).forEach(function (c) {
+          var W = w.color && byKey[k(c.R, c.w)];
+          if (!W) return;
+          var x = dot(sub(world(R, w.b), W.a), W.u);
+          W.back.push({ lo: x, hi: x + w.len, color: w.color });
+        });
         R.r.openings.forEach(function (o) {
           var z = o.wall === w.id && cutAt(R, w, o.off + o.w / 2), W = z && byKey[k(z.R, z.w)];
           if (!W) return;
           W.h = Math.max(W.h, R.r.height);
           var c = dot(sub(add(world(R, w.a), w.u, o.off + o.w / 2), W.a), W.u), off = Math.max(0, c - o.w / 2), wd = Math.min(o.w, W.len - off);
           if (wd < 100 || W.ops.some(function (x) { return Math.min(x.off + x.w, off + wd) - Math.max(x.off, off) > 0.5 * Math.min(x.w, wd); })) return;
-          W.ops.push({ mark: o.mark, kind: o.kind, off: Math.round(off), w: wd, h: o.h, sill: o.sill,
+          W.ops.push({ mark: o.mark, kind: o.kind, off: Math.round(off), w: wd, h: o.h, sill: o.sill, color: o.color,
                        hinge: o.hinge === 'end' ? 'start' : 'end', swing: o.swing === 'out' ? 'in' : 'out' });
         });
       });
@@ -1507,7 +1531,7 @@ var Obmer = (function () {
     return { walls: walls, clusters: clusters.length, warnings: warn.filter(function (x, i) { return warn.indexOf(x) === i; }),
              pieces: clusters.map(function (c) { return c.map(function (R) { return R.rid; }); }),
              rooms: rooms.map(function (R) {
-               return { rid: R.rid, name: R.m.name, area: R.r.area, h: R.r.height, hKnown: R.r.heightMeasured, poly: R.r.corners.map(function (p) { return world(R, p); }),
+               return { rid: R.rid, floor3d: R.m.floor3d, name: R.m.name, area: R.r.area, h: R.r.height, hKnown: R.r.heightMeasured, poly: R.r.corners.map(function (p) { return world(R, p); }),
                         walls: R.r.walls.map(function (w) { return { a: world(R, w.a), u: w.u, out: w.out, len: w.len, measured: w.measured, ops: R.r.openings.filter(function (o) { return o.wall === w.id; }) }; }) };
              }) };
   }

@@ -37,10 +37,12 @@ extension ScanInput {
 
 /// Экран съёмки: стандартный вид RoomPlan с подсказками.
 final class ScanController: UIViewController, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
-    var onResult: ((CapturedRoom) -> Void)?
+    var onResult: ((CapturedRoom, ColorRecorder) -> Void)?
     var onError: ((String) -> Void)?
     private var roomView: RoomCaptureView?
     private var running = false
+    private var timer: Timer?
+    let colors = ColorRecorder()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -58,6 +60,10 @@ final class ScanController: UIViewController, RoomCaptureViewDelegate, RoomCaptu
         running = true
         UIApplication.shared.isIdleTimerDisabled = true
         roomView?.captureSession.run(configuration: RoomCaptureSession.Configuration())
+        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            guard let self, let frame = self.roomView?.captureSession.arSession.currentFrame else { return }
+            self.colors.add(frame)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -68,6 +74,8 @@ final class ScanController: UIViewController, RoomCaptureViewDelegate, RoomCaptu
     func stop() {
         guard running else { return }
         running = false
+        timer?.invalidate()
+        timer = nil
         UIApplication.shared.isIdleTimerDisabled = false
         roomView?.captureSession.stop()
     }
@@ -84,14 +92,14 @@ final class ScanController: UIViewController, RoomCaptureViewDelegate, RoomCaptu
     func captureView(didPresent processedResult: CapturedRoom, error: Error?) {
         let text = error?.localizedDescription
         DispatchQueue.main.async {
-            if let text { self.onError?(text) } else { self.onResult?(processedResult) }
+            if let text { self.onError?(text) } else { self.onResult?(processedResult, self.colors) }
         }
     }
 }
 
 private struct ScanContainer: UIViewControllerRepresentable {
     var finishing: Bool
-    var onResult: (CapturedRoom) -> Void
+    var onResult: (CapturedRoom, ColorRecorder) -> Void
     var onError: (String) -> Void
 
     func makeUIViewController(context: Context) -> ScanController {
@@ -113,11 +121,13 @@ struct ScanScreen: View {
     @State private var finishing = false
     @State private var hint = true
     @State private var room: CapturedRoom? = nil
+    @State private var colors: ColorRecorder? = nil
+    @State private var painting = false
     @State private var error: String? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScanContainer(finishing: finishing, onResult: { room = $0 }, onError: { error = $0 })
+            ScanContainer(finishing: finishing, onResult: { room = $0; colors = $1 }, onError: { error = $0 })
                 .ignoresSafeArea()
             HStack {
                 Button("Отмена") { dismiss() }
@@ -127,7 +137,9 @@ struct ScanScreen: View {
                 Spacer()
                 TorchButton()
                 Spacer()
-                if let room {
+                if painting {
+                    ProgressView("Подбираю цвета").tint(.white).foregroundStyle(.white)
+                } else if let room {
                     Button("Построить план") { save(room) }
                         .buttonStyle(.borderedProminent)
                 } else if finishing {
@@ -174,7 +186,14 @@ struct ScanScreen: View {
         } catch {
             saved = nil         // план важнее 3D-модели
         }
-        onDone(ScanResult(input: ScanInput(room: room, name: name), usdz: saved))
-        dismiss()
+        let input = ScanInput(room: room, name: name), recorder = colors, file = saved
+        painting = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let painted = recorder?.paint(input) ?? input
+            DispatchQueue.main.async {
+                onDone(ScanResult(input: painted, usdz: file))
+                dismiss()
+            }
+        }
     }
 }

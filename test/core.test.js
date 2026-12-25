@@ -301,3 +301,17 @@ test('широкая мелкая ниша у окна входит в комн�
   s.items.push({ id: 'n', kind: 'opening', parent: 'w0', c: [c[0], -0.2, -c[1]], a: [d[0], -d[1]], w: 2.35, h: 2.2 });
   const m = O.importRooms(s); assert.equal(m.length, 1); const r = O.compute(m[0]); assert.ok(Math.abs(r.area - 16.32) < 0.03, r.area); assert.equal(r.walls.length, 8);
 });
+
+test('цвета со скана: у общей стены каждая сторона своего цвета, при любом направлении стен', () => {
+  for (const deg of [3, 95, 200]) {
+    const s = flat(); s.walls = s.walls.filter(w => w.id !== 'far');
+    const inKitchen = p => p, T = 17 * Math.PI / 180;                     // спальня красная, кухня зелёная
+    s.walls.forEach(w => { if (w.id !== 'mid') return; const u = [w.a[0], -w.a[1]], n = [-u[1], u[0]], k = [Math.cos(T + Math.PI / 2), Math.sin(T + Math.PI / 2)], left = n[0] * k[0] + n[1] * k[1] > 0;
+      w.l = left ? [0, 200, 0] : [200, 0, 0]; w.r = left ? [200, 0, 0] : [0, 200, 0]; });
+    s.floor = []; for (let i = 0; i < 12; i++) { const x = 1 + i * 0.2, y = 1; s.floor.push([x * Math.cos(T) - y * Math.sin(T), -(x * Math.sin(T) + y * Math.cos(T)), 120, 80, 40]); }
+    const m = O.importRooms(s), mid = m.map(x => x.walls.find(w => w.id.startsWith('mid')).color); assert.deepEqual(mid, ['#c80000', '#00c800']);
+    assert.equal(m[0].floor3d, '#785028'); assert.equal(m[1].floor3d, undefined);
+    const f = { floors: [{ name: '', rooms: m }] }, c = O.scene(f).groups.map(g => g.c); for (const x of ['#c80000', '#00c800', '#785028', 'floor', 'cap']) assert.ok(c.includes(x), x + ' ' + c);
+    assert.ok(O.scene({ ...f, plain: true }).groups.every(g => g.c[0] !== '#'));
+  }
+});

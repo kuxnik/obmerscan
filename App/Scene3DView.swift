@@ -2,6 +2,9 @@ import SceneKit
 import SwiftUI
 
 private func paint(_ name: String) -> UIColor {
+    if let at = name.firstIndex(of: "#"), let v = UInt32(name[name.index(after: at)...], radix: 16) {
+        return UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
     switch name {
     case "cap": return UIColor(red: 0.98, green: 0.96, blue: 0.93, alpha: 1)
     case "floor": return UIColor(red: 0.36, green: 0.55, blue: 0.69, alpha: 1)
@@ -123,7 +126,7 @@ struct SceneBox: UIViewRepresentable {
             material.diffuse.contents = paint(group.c)
             material.lightingModel = .lambert
             material.isDoubleSided = true
-            if group.c == "window" { material.transparency = 0.6 }
+            if group.c.hasPrefix("window") { material.transparency = 0.6 }
             geometry.materials = [material]
             model.addChildNode(SCNNode(geometry: geometry))
         }
@@ -136,6 +139,7 @@ struct SceneScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var outside = false
     @State private var roof = true
+    @State private var plain = false
 
     private var both: Bool { !file.floors.isEmpty && !file.outside.isEmpty }
     private var showsOutside: Bool { file.floors.isEmpty || (both && outside) }
@@ -144,6 +148,7 @@ struct SceneScreen: View {
         var f = file
         if showsOutside { f.floors = [] } else { f.outside = [] }
         if !roof { f.roof = nil }
+        f.plain = plain
         return f
     }
 
@@ -167,6 +172,11 @@ struct SceneScreen: View {
                             Text("Снаружи").tag(true)
                         }
                         .pickerStyle(.segmented)
+                    }
+                }
+                if !showsOutside && file.colored {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(plain ? "Цвета со скана" : "Обычные цвета", systemImage: plain ? "paintpalette" : "paintpalette.fill") { plain.toggle() }
                     }
                 }
                 if showsOutside && file.roof != nil {
