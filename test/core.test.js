@@ -82,3 +82,33 @@ test('DXF: структура, кириллица cp1251, крайние име�
   assert.equal(l[l.length - 1], 'EOF'); assert.ok(!/NaN|undefined|null/.test(s));
 });
 test('JSON-обёртки', () => { const j = O.demoJSON(); assert.ok(JSON.parse(O.viewJSON(j)).prims.length > 50); assert.ok(O.dxfText(j).length > 1000); });
+
+// Две комнаты с общей стеной, ниша, косой проём в углу, хвосты коридора.
+function flat() {
+  const deg = 17 * Math.PI / 180, T = ([x, y]) => [x * Math.cos(deg) - y * Math.sin(deg), x * Math.sin(deg) + y * Math.cos(deg)];
+  const mk = (id, p, q, x = {}) => { const A = T(p), B = T(q), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    return { id, c: [(A[0] + B[0]) / 2, 0, -(A[1] + B[1]) / 2], a: [(B[0] - A[0]) / L, -(B[1] - A[1]) / L], w: L, h: 2.4, ...x }; };
+  const it = (id, kind, parent, p, q, h) => mk(id, p, q, { kind, parent, h, c: [T([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])[0], h / 2 - 1.2, -T([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])[1]] });
+  return { name: 'К', walls: [
+    mk('s', [0, 0], [5, 0]), mk('e', [5, 0], [5, 3.5]), mk('mid', [1.4, 3.5], [5, 3.5]), mk('mid2', [0.7, 3.51], [1.4, 3.51]),
+    mk('w', [0, 0], [0, 2.85]), mk('diag', [0.7, 3.5], [-0.2, 2.6]), mk('tail', [-0.2, 2.6], [-0.6, 2.3]),
+    mk('kw', [1.4, 3.5], [1.4, 6]), mk('kn', [0.4, 6], [5, 6]), mk('ke', [5, 6], [5, 5.2]),
+    mk('n1', [5, 5.2], [5.3, 5.2]), mk('nb', [5.3, 5.2], [5.3, 3.8]), mk('n2', [5.3, 3.8], [5, 3.8]), mk('ke2', [5, 3.8], [5, 3.5]),
+    mk('far', [-3, 3], [-3, 5])],
+    items: [it('arch', 'opening', 'mid', [2.4, 3.5], [4.7, 3.5], 2.1), it('d', 'door', 'nb', [5.3, 3.9], [5.3, 4.6], 2.1), it('pass', 'opening', 'diag', [0.7, 3.5], [-0.2, 2.6], 2.1)],
+    sections: [{ label: 'kitchen', c: [T([3, 4.5])[0], -T([3, 4.5])[1]] }, { label: 'bedroom', c: [T([3, 1.5])[0], -T([3, 1.5])[1]] }] };
+}
+test('скан двух комнат делится на спальню и кухню с нишей', () => {
+  const m = O.importRooms(flat()), r = m.map(O.compute);
+  assert.deepEqual(m.map(x => x.name), ['Спальня', 'Кухня']);
+  assert.ok(Math.abs(r[0].area - 17.26) < 0.1, r[0].area); assert.ok(Math.abs(r[1].area - 9.42) < 0.1, r[1].area);
+  assert.equal(r[1].walls.length, 8); assert.deepEqual(r[1].openings.map(o => o.kind).sort(), ['door', 'opening']);
+  assert.ok(r[0].warnings.some(s => /косой проём/.test(s)));
+});
+test('ниша, отделённая проёмом, входит в комнату', () => {
+  const s = scan(RECT), W = (id, a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id, c: [(a[0] + b[0]) / 2, 0, -(a[1] + b[1]) / 2], a: [(b[0] - a[0]) / L, -(b[1] - a[1]) / L], w: L, h: 2.7 }; };
+  s.walls.push(W('back', [1, -0.25], [3.5, -0.25]), W('j1', [1, 0], [1, -0.25]), W('j2', [3.5, -0.25], [3.5, 0]));
+  s.items.push({ id: 'n', kind: 'opening', parent: 'w0', c: [2.25, -0.2, 0], a: [1, 0], w: 2.5, h: 2.3 });
+  const r = O.compute(O.importScan(s)); assert.ok(Math.abs(r.area - 15.625) < 0.01, r.area); assert.equal(r.openings.length, 0);
+  assert.equal(new Set(r.walls.map(w => w.id)).size, 8);
+});

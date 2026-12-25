@@ -16,6 +16,7 @@ struct RoomList: View {
     @State private var scanning = false
     @State private var error: String? = nil
     @State private var pending: ScanResult? = nil
+    @State private var info: String? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -28,10 +29,12 @@ struct RoomList: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                }
-                .onDelete { set in
-                    let ids = set.map { store.rooms[$0].id }
-                    for id in ids { store.delete(id) }
+                    .swipeActions(edge: .leading) {
+                        Button("Из скана заново") { rebuild(room.id) }.tint(.blue)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button("Удалить", role: .destructive) { store.delete(room.id) }
+                    }
                 }
             }
             .overlay {
@@ -43,7 +46,7 @@ struct RoomList: View {
             .navigationTitle("Обмер")
             .navigationDestination(for: RoomFile.self) { RoomScreen(file: $0) }
             .toolbar {
-                Button("Пример") { add { (try Core.shared.demo(), nil, nil) } }
+                Button("Пример") { add { ([try Core.shared.demo()], nil, nil) } }
             }
             .safeAreaInset(edge: .bottom) {
                 Button(action: start) {
@@ -58,9 +61,21 @@ struct RoomList: View {
         .fullScreenCover(isPresented: $scanning, onDismiss: build) {
             ScanScreen(name: "Комната \(store.rooms.count + 1)") { pending = $0 }
         }
+        .alert("Готово", isPresented: Binding(get: { info != nil }, set: { if !$0 { info = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(info ?? "") }
         .alert("Не получилось", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
+    }
+
+    /// Новые планы из уже сделанного скана; старый план остаётся.
+    private func rebuild(_ id: String) {
+        guard let scan = store.scan(id) else {
+            error = "У этой комнаты нет исходного скана."
+            return
+        }
+        add { (try Core.shared.models(from: scan), scan, store.usdz(id)) }
     }
 
     private func start() {
@@ -81,7 +96,7 @@ struct RoomList: View {
         pending = nil
         add {
             do {
-                return (try Core.shared.model(from: result.input), result.input, result.usdz)
+                return (try Core.shared.models(from: result.input), result.input, result.usdz)
             } catch {
                 store.keepFailed(result.input)
                 throw error
@@ -89,10 +104,15 @@ struct RoomList: View {
         }
     }
 
-    private func add(_ make: () throws -> (RoomModel, ScanInput?, URL?)) {
+    private func add(_ make: () throws -> ([RoomModel], ScanInput?, URL?)) {
         do {
-            let (model, scan, usdz) = try make()
-            path.append(try store.create(model, scan: scan, usdz: usdz))
+            let (models, scan, usdz) = try make()
+            let made = try store.create(models, scan: scan, usdz: usdz)
+            if made.count == 1 {
+                path.append(made[0])
+            } else {
+                info = "В скане \(made.count) комнаты: " + made.map(\.name).joined(separator: ", ") + ". Каждая сохранена отдельным планом."
+            }
         } catch {
             self.error = error.localizedDescription
         }

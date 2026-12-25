@@ -39,26 +39,39 @@ final class Store: ObservableObject {
         try encoder.encode(model).write(to: modelURL(id), options: .atomic)
     }
 
-    /// Создаёт комнату; исходный скан сохраняется рядом и больше не меняется.
-    func create(_ model: RoomModel, scan: ScanInput?, usdz: URL?) throws -> RoomFile {
+    /// Создаёт комнаты из одного скана; исходный скан и 3D-модель копируются к каждой.
+    func create(_ models: [RoomModel], scan: ScanInput?, usdz: URL?) throws -> [RoomFile] {
+        var made: [RoomFile] = []
+        for model in models { made.append(try createOne(model, scan: scan, usdz: usdz)) }
+        reload()
+        return made
+    }
+
+    private func createOne(_ model: RoomModel, scan: ScanInput?, usdz: URL?) throws -> RoomFile {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let id = "room_" + format.string(from: Date())
+        let base = "room_" + format.string(from: Date())
+        var id = base, n = 1
+        while fm.fileExists(atPath: folder(id).path) { n += 1; id = base + "_\(n)" }
         try save(model, id: id)
         if let scan {
             try? JSONEncoder().encode(scan).write(to: folder(id).appendingPathComponent("scan.json"))
         }
         if let usdz {
-            try? fm.moveItem(at: usdz, to: folder(id).appendingPathComponent("scan.usdz"))
+            try? fm.copyItem(at: usdz, to: folder(id).appendingPathComponent("scan.usdz"))
         }
-        reload()
         return RoomFile(id: id, name: model.name, date: Date())
     }
 
     /// Скан, по которому план не построился: остаётся в «Файлах» для разбора.
     func keepFailed(_ scan: ScanInput) {
         try? JSONEncoder().encode(scan).write(to: root.appendingPathComponent("failed-scan.json"))
+    }
+
+    func scan(_ id: String) -> ScanInput? {
+        guard let data = try? Data(contentsOf: folder(id).appendingPathComponent("scan.json")) else { return nil }
+        return try? JSONDecoder().decode(ScanInput.self, from: data)
     }
 
     func usdz(_ id: String) -> URL? {

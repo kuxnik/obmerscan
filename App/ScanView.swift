@@ -27,7 +27,10 @@ extension ScanInput {
             walls: room.walls.map { surface($0, kind: nil) },
             items: room.doors.map { surface($0, kind: "door") }
                 + room.windows.map { surface($0, kind: "window") }
-                + room.openings.map { surface($0, kind: "opening") }
+                + room.openings.map { surface($0, kind: "opening") },
+            sections: room.sections.map {
+                ScanSection(label: String(describing: $0.label), c: [Double($0.center.x), Double($0.center.z)])
+            }
         )
     }
 }
@@ -108,6 +111,7 @@ struct ScanScreen: View {
     var onDone: (ScanResult) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var finishing = false
+    @State private var hint = true
     @State private var room: CapturedRoom? = nil
     @State private var error: String? = nil
 
@@ -117,7 +121,9 @@ struct ScanScreen: View {
                 .ignoresSafeArea()
             HStack {
                 Button("Отмена") { dismiss() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(white: 0.25))
+                    .foregroundStyle(.white)
                 Spacer()
                 if let room {
                     Button("Построить план") { save(room) }
@@ -131,6 +137,23 @@ struct ScanScreen: View {
             }
             .controlSize(.large)
             .padding()
+        }
+        .overlay(alignment: .top) {
+            if hint {
+                Text("Включите весь свет и закройте двери. Ведите телефон медленно: углы, пол, потолок.")
+                    .font(.callout)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(12)
+                    .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal)
+                    .padding(.top, 64)
+                    .allowsHitTesting(false)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(6))
+            withAnimation { hint = false }
         }
         .background(Color.black)
         .alert("Сканирование прервано", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {

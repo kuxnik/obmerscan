@@ -119,6 +119,13 @@ struct ScanInput: Codable {
     var name: String
     var walls: [ScanSurface]
     var items: [ScanSurface]
+    var sections: [ScanSection]? = nil
+}
+
+/// Назначение комнаты, которое определил RoomPlan (спальня, кухня…).
+struct ScanSection: Codable {
+    var label: String
+    var c: [Double]
 }
 
 struct CoreError: LocalizedError {
@@ -165,8 +172,9 @@ final class Core {
         try JSONDecoder().decode(type, from: Data(text.utf8))
     }
 
-    func model(from scan: ScanInput) throws -> RoomModel {
-        try decode(RoomModel.self, call("importJSON", [json(scan)]))
+    /// Один скан может дать несколько комнат.
+    func models(from scan: ScanInput) throws -> [RoomModel] {
+        try decode([RoomModel].self, call("importJSON", [json(scan)]))
     }
 
     func demo() throws -> RoomModel {
