@@ -39,6 +39,12 @@ struct ObjectScreen: View {
         }
         .navigationTitle(store.objects.first { $0.id == object.id }?.name ?? object.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("IFC для ArchiCAD", systemImage: "cube.transparent") {
+                attempt { share = ShareFile(url: try store.exportIFC(object)) }
+            }
+            .disabled(!files.contains { !$0.outside })
+        }
         .onAppear { store.reload() }
         .fullScreenCover(isPresented: $scanning, onDismiss: finishScan) {
             ScanScreen(name: "Комната \(files.filter { !$0.outside }.count + 1)") { scanned = $0 }

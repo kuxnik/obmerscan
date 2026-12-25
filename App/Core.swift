@@ -42,6 +42,13 @@ struct Opening: Codable, Identifiable, Equatable {
     var swing: String
 }
 
+/// Место комнаты в координатах скана: комнаты с одним scan стоят относительно друг друга как в жизни.
+struct RoomPosition: Codable, Equatable {
+    var scan: String
+    var x: Double
+    var y: Double
+}
+
 struct RoomModel: Codable, Equatable {
     var v: Int
     var name: String
@@ -56,6 +63,7 @@ struct RoomModel: Codable, Equatable {
     var ridge: Double? = nil
     var object: String? = nil
     var floor: Int? = nil
+    var pos: RoomPosition? = nil
 
     var isOutside: Bool { outside ?? false }
 }
@@ -200,6 +208,11 @@ struct FloorSheet: Codable {
     var rooms: [RoomModel]
 }
 
+struct BuildingSheet: Codable {
+    var name: String
+    var floors: [FloorSheet]
+}
+
 struct CoreError: LocalizedError {
     var text: String
     var errorDescription: String? { text }
@@ -261,6 +274,9 @@ final class Core {
     func dxf(_ model: RoomModel) throws -> Data { try cp1251(call("dxfText", [json(model)])) }
     func dxf(_ roof: RoofModel) throws -> Data { try cp1251(call("roofDxfText", [json(roof)])) }
     func dxf(_ floor: FloorSheet) throws -> Data { try cp1251(call("floorDxfText", [json(floor)])) }
+
+    /// IFC 2x3 — чистый ASCII, кириллица закодирована внутри.
+    func ifc(_ building: BuildingSheet) throws -> Data { Data(try call("ifcText", [json(building)]).utf8) }
 
     func outside(_ input: OutsideInput) throws -> RoomModel {
         try decode(RoomModel.self, call("outsideJSON", [json(input)]))

@@ -169,11 +169,11 @@ final class Store: ObservableObject {
 
     // MARK: DXF
 
-    private func write(_ data: Data, name: String, to dir: URL) throws -> URL {
+    private func write(_ data: Data, name: String, ext: String = "dxf", to dir: URL) throws -> URL {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " _-"))
         let safe = String(String.UnicodeScalarView(name.unicodeScalars.filter { allowed.contains($0) }))
             .trimmingCharacters(in: .whitespaces)
-        let url = dir.appendingPathComponent("Обмер " + (safe.isEmpty ? "без имени" : safe) + ".dxf")
+        let url = dir.appendingPathComponent("Обмер " + (safe.isEmpty ? "без имени" : safe) + "." + ext)
         try data.write(to: url, options: .atomic)
         return url
     }
@@ -186,6 +186,16 @@ final class Store: ObservableObject {
         let list = rooms.filter { $0.object == object.id && !$0.outside && $0.floor == floor }
         let sheet = FloorSheet(name: Floors.name(floor), rooms: try list.map { try load($0.id) })
         return try write(Core.shared.dxf(sheet), name: object.name + " " + Floors.name(floor), to: root)
+    }
+
+    /// Все комнаты объекта по этажам одной моделью для ArchiCAD.
+    func exportIFC(_ object: ObjectInfo) throws -> URL {
+        let list = rooms.filter { $0.object == object.id && !$0.outside }
+        let floors = try Floors.all.compactMap { n -> FloorSheet? in
+            let own = list.filter { $0.floor == n }
+            return own.isEmpty ? nil : FloorSheet(name: Floors.name(n), rooms: try own.map { try load($0.id) })
+        }
+        return try write(Core.shared.ifc(BuildingSheet(name: object.name, floors: floors)), name: object.name, ext: "ifc", to: root)
     }
 
     func exportRoof(_ roof: RoofModel, object: ObjectInfo) throws -> URL {

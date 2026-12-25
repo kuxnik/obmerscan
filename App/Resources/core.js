@@ -30,6 +30,11 @@ var Obmer = (function () {
     if (Math.abs(d) < 1e-6) return null;
     return add(p, u, cross(sub(q, p), v) / d);
   }
+  function hash(s) {            // 64 бита двумя FNV, достаточно для ключей и GUID
+    var a = 2166136261, b = 5381;
+    for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 16777619); b = Math.imul(b, 33) ^ s.charCodeAt(i); }
+    return ('0000000' + (a >>> 0).toString(16)).slice(-8) + ('0000000' + (b >>> 0).toString(16)).slice(-8);
+  }
   function areaOf(P) {
     var s = 0;
     for (var i = 0; i < P.length; i++) s += cross(P[i], P[(i + 1) % P.length]);
@@ -239,6 +244,8 @@ var Obmer = (function () {
       return { chain: chain, extra: W.filter(function (w, n) { return !used[n]; }) };
     }
 
+    // общий ключ скана: комнаты с одним ключом стоят в общих координатах
+    var scanKey = hash((raw.walls || []).map(function (w) { return w.id + w.c.join() + w.w; }).join('|'));
     var known = {};
     W.forEach(function (w) { known[w.id] = 1; });
     var LABEL = { bedroom: 'Спальня', kitchen: 'Кухня', livingRoom: 'Гостиная', bathroom: 'Санузел', diningRoom: 'Столовая' };
@@ -355,7 +362,7 @@ var Obmer = (function () {
       return { area: Math.abs(areaOf(P)), label: labelOf(P), model: { v: 1, name: '', height: { scan: height, meas: null }, scale: 50,
                walls: walls, openings: ops,
                extra: extra.map(function (w) { var e = ends(w); return sub(e[0], o).concat(sub(e[1], o)); }),
-               notes: notes } };
+               notes: notes, pos: { scan: scanKey, x: o[0], y: o[1] } } };
     }
   }
 
@@ -856,6 +863,183 @@ var Obmer = (function () {
     return g.join('\n').replace(/\n/g, '\r\n') + '\r\n';
   }
 
+  // ---------------------------------------------------------------- IFC 2x3 для ArchiCAD
+  // Собрать комнаты этажа в общих координатах. RoomPlan даёт соседним комнатам одну плоскость
+  // стены, поэтому комнаты раздвигаются на толщину перегородки: размеры в чистоте не меняются.
+  function assemble(models) {
+    var rooms = models.filter(function (m) { return !m.outside; }).map(function (m, i) {
+      var r = compute(m), p = m.pos || { scan: 'solo' + i, x: 0, y: 0 };
+      return { m: m, r: r, key: p.scan, at: [p.x, p.y], placed: false };
+    });
+    function world(R, p) { return add(p, R.at); }
+    function shared(A, B) {
+      var out = [];
+      A.r.walls.forEach(function (a) { B.r.walls.forEach(function (b) {
+        if (dot(a.u, b.u) > -0.99) return;
+        var v = sub(world(B, b.b), world(A, a.a)), s0 = dot(v, a.u), s1 = s0 + b.len;
+        var over = Math.min(a.len, s1) - Math.max(0, s0);
+        if (Math.abs(dot(v, a.out)) < 80 && over > 300) out.push({ a: a, b: b, over: over });
+      }); });
+      return out.sort(function (x, y) { return y.over - x.over; });
+    }
+    var pairs = [], i, j;
+    for (i = 0; i < rooms.length; i++) for (j = i + 1; j < rooms.length; j++) if (rooms[i].key === rooms[j].key)
+      shared(rooms[i], rooms[j]).forEach(function (x) { pairs.push({ A: rooms[i], B: rooms[j], a: x.a, b: x.b, t: x.a.tKnown ? x.a.t : x.b.t }); });
+    var gap = 0, queue;                       // разные сканы — в ряд, через 2 м
+    rooms.forEach(function (R) {
+      if (R.placed) return;
+      R.placed = true; queue = [R];
+      while (queue.length) {
+        var Q = queue.shift();
+        pairs.forEach(function (x) {
+          var other = x.A === Q ? x.B : x.B === Q ? x.A : null;
+          if (!other || other.placed) return;
+          var w = x.A === Q ? x.a : x.b, o = x.A === Q ? x.b : x.a;
+          // сдвиг вдоль нормали: зазор между гранями ровно t
+          var d = dot(sub(add(o.a, other.at0 || other.at), add(w.a, Q.at0 || Q.at)), w.out);
+          other.at0 = other.at;
+          other.at = add(add(other.at, sub(Q.at, Q.at0 || Q.at)), w.out, x.t - d);
+          other.placed = true; queue.push(other);
+        });
+        if (!Q.at0) Q.at0 = Q.at;
+      }
+    });
+    var seen = {}, clusters = [];
+    rooms.forEach(function (R) { (seen[R.key] = seen[R.key] || (clusters.push([]), clusters[clusters.length - 1])).push(R); });
+    clusters.forEach(function (c) {
+      var x0 = 1e18, x1 = -1e18, y0 = 1e18;
+      c.forEach(function (R) { R.r.corners.forEach(function (p) { var w = world(R, p); x0 = Math.min(x0, w[0]); x1 = Math.max(x1, w[0]); y0 = Math.min(y0, w[1]); }); });
+      c.forEach(function (R) { R.at = [R.at[0] - x0 + gap, R.at[1] - y0]; });
+      gap += x1 - x0 + 2000;
+    });
+
+    // стены: общая — одна, у более длинной стороны
+    var skip = {};
+    function k(R, w) { return rooms.indexOf(R) + ':' + w.id; }
+    pairs.forEach(function (x) {
+      var keepA = x.a.len >= x.b.len, K = keepA ? x.A : x.B, kw = keepA ? x.a : x.b, D = keepA ? x.B : x.A, dw = keepA ? x.b : x.a;
+      if (skip[k(K, kw)] || skip[k(D, dw)]) return;
+      var g = dot(sub(world(D, dw.a), world(K, kw.a)), kw.out);
+      if (Math.abs(g - x.t) > 60) return;     // кольцо комнат не сошлось: оставить обе стены
+      var e = dot(sub(world(D, dw.b), world(K, kw.a)), kw.u);
+      if (e < -x.t - 50 || e + dw.len > kw.len + x.t + 50) return;
+      skip[k(D, dw)] = { R: K, w: kw, t: x.t };
+    });
+    var walls = [], byKey = {};
+    rooms.forEach(function (R) {
+      var N = R.r.walls.length;
+      R.r.walls.forEach(function (w, q) {
+        if (skip[k(R, w)]) return;
+        var prev = R.r.walls[(q + N - 1) % N], next = R.r.walls[(q + 1) % N], t = w.t;
+        Object.keys(skip).forEach(function (z) { if (skip[z].R === R && skip[z].w === w) t = skip[z].t; });
+        var e0 = dot(sub(R.r.outer[q], w.a), w.u), e1 = dot(sub(R.r.outer[(q + 1) % N], w.a), w.u);
+        if (skip[k(R, prev)] || !num(e0)) e0 = 0;          // примыкание к общей стене — торцом
+        if (skip[k(R, next)] || !num(e1)) e1 = w.len;
+        if (e1 - e0 < 10) return;
+        var W = { id: k(R, w), name: R.m.name + ', стена ' + w.n, a: world(R, w.a), u: w.u, out: w.out, len: w.len, t: t, tKnown: w.tKnown, e0: e0, e1: e1, h: R.r.height,
+                  ops: R.r.openings.filter(function (o) { return o.wall === w.id; }).map(function (o) { return { mark: o.mark, kind: o.kind, off: o.off, w: o.w, h: o.h, sill: o.sill }; }) };
+        walls.push(W); byKey[W.id] = W;
+      });
+    });
+    rooms.forEach(function (R) {              // проёмы снятой с учёта стороны
+      R.r.walls.forEach(function (w) {
+        var z = skip[k(R, w)];
+        if (!z) return;
+        var W = byKey[k(z.R, z.w)];
+        if (!W) return;
+        W.h = Math.max(W.h, R.r.height);
+        R.r.openings.forEach(function (o) {
+          if (o.wall !== w.id) return;
+          var c = dot(sub(add(world(R, w.a), w.u, o.off + o.w / 2), W.a), W.u), off = Math.max(0, c - o.w / 2);
+          if (W.ops.some(function (x) { return Math.min(x.off + x.w, off + o.w) - Math.max(x.off, off) > 0.5 * Math.min(x.w, o.w); })) return;
+          W.ops.push({ mark: o.mark, kind: o.kind, off: Math.round(off), w: Math.min(o.w, W.len - off), h: o.h, sill: o.sill });
+        });
+      });
+    });
+    return { walls: walls, clusters: clusters.length,
+             rooms: rooms.map(function (R) { return { name: R.m.name, area: R.r.area, h: R.r.height, poly: R.r.corners.map(function (p) { return world(R, p); }) }; }) };
+  }
+
+  // f: {name, floors:[{name, rooms:[модели]}]}
+  function ifc(f) {
+    var lines = [], n = 0, ALPHA = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$', key = f.name || 'Объект', used = {};
+    function put(t) { lines.push('#' + (++n) + '=' + t + ';'); return '#' + n; }
+    function R(v) { var s = String(Math.round(v * 1e4) / 1e4); if (s === '-0') s = '0'; return /[.e]/.test(s) ? s : s + '.'; }
+    function str(s) {
+      return "'" + String(s).replace(/[\r\n\t]+/g, ' ').replace(/\\/g, '\\\\').replace(/'/g, "''")
+        .replace(/[^\x20-\x7e]+/g, function (x) { var h = ''; for (var i = 0; i < x.length; i++) h += ('000' + x.charCodeAt(i).toString(16).toUpperCase()).slice(-4); return '\\X2\\' + h + '\\X0\\'; }) + "'";
+    }
+    function guid(id) {         // постоянный: повторный экспорт обновляет те же элементы
+      while (used[id]) id += '+';
+      used[id] = 1;
+      var h = hash(key + '/' + id) + hash(id + '\\' + key), g = '', bits = '';
+      for (var i = 0; i < 32; i++) bits += ('000' + parseInt(h[i], 16).toString(2)).slice(-4);
+      bits = '0000' + bits;
+      for (i = 0; i < 132; i += 6) g += ALPHA[parseInt(bits.substr(i, 6), 2)];
+      return "'" + g + "'";
+    }
+    function pt(a) { return put('IFCCARTESIANPOINT((' + a.map(R).join(',') + '))'); }
+    function dir(a) { return put('IFCDIRECTION((' + a.map(R).join(',') + '))'); }
+    var Z = dir([0, 0, 1]), X = dir([1, 0, 0]), O = pt([0, 0, 0]), A0 = put('IFCAXIS2PLACEMENT3D(' + O + ',' + Z + ',' + X + ')');
+    var person = put("IFCPERSON($,'','',$,$,$,$,$)"), org = put("IFCORGANIZATION($,'Obmer',$,$,$)"), po = put('IFCPERSONANDORGANIZATION(' + person + ',' + org + ',$)');
+    var app = put('IFCAPPLICATION(' + org + ",'0.4','Obmer','Obmer')"), oh = put('IFCOWNERHISTORY(' + po + ',' + app + ',$,.ADDED.,$,$,$,' + Math.floor(Date.now() / 1000) + ')');
+    var units = put('IFCUNITASSIGNMENT((' + [put('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)'), put('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), put('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), put('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')].join(',') + '))');
+    var ctx = put("IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05," + A0 + ',$)');
+    function rel(type, name, a, b) { return put(type + '(' + guid(type + name) + ',' + oh + ',$,$,' + a + ',' + b + ')'); }
+    function place(parent, o, x) { return put('IFCLOCALPLACEMENT(' + (parent || '$') + ',' + (o ? put('IFCAXIS2PLACEMENT3D(' + pt(o) + ',' + Z + ',' + (x ? dir(x) : X) + ')') : A0) + ')'); }
+    function solid(poly, z, h) {
+      var ps = poly.map(function (p) { return pt(p); });
+      var c = put('IFCPOLYLINE((' + ps.concat(ps[0]).join(',') + '))'), a = put("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$," + c + ')');
+      return put('IFCEXTRUDEDAREASOLID(' + a + ',' + (z ? put('IFCAXIS2PLACEMENT3D(' + pt([0, 0, z]) + ',' + Z + ',' + X + ')') : A0) + ',' + Z + ',' + R(h) + ')');
+    }
+    function shape(body, axis) {
+      var reps = axis ? [put('IFCSHAPEREPRESENTATION(' + ctx + ",'Axis','Curve2D',(" + axis + '))')] : [];
+      reps.push(put('IFCSHAPEREPRESENTATION(' + ctx + ",'Body','SweptSolid',(" + body + '))'));
+      return put('IFCPRODUCTDEFINITIONSHAPE($,$,(' + reps.join(',') + '))');
+    }
+    function box(x0, x1, y0, y1) { return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }
+    function ent(type, id, name, plc, rep, tail) { return put(type + '(' + guid(id) + ',' + oh + ',' + str(name) + ',$,$,' + plc + ',' + rep + (tail ? ',' + tail : '') + ')'); }
+
+    var project = put('IFCPROJECT(' + guid('project') + ',' + oh + ',' + str(key) + ',$,$,$,$,(' + ctx + '),' + units + ')');
+    var ps = place(null), site = ent('IFCSITE', 'site', 'Участок', ps, '$', '$,.ELEMENT.,$,$,$,$,$');
+    var pb = place(ps), bld = ent('IFCBUILDING', 'building', key, pb, '$', '$,.ELEMENT.,$,$,$');
+    rel('IFCRELAGGREGATES', 'p', project, '(' + site + ')'); rel('IFCRELAGGREGATES', 's', site, '(' + bld + ')');
+    var mat = put('IFCMATERIAL(' + str('Стена по обмеру') + ')'), sets = {}, storeys = [], z = 0;
+    f.floors.forEach(function (fl, fi) {
+      var g = assemble(fl.rooms), F = 'f' + fi + '/', top = Math.max.apply(null, [0].concat(g.rooms.map(function (r) { return r.h; })));
+      var pf = place(pb, [0, 0, z]), st = ent('IFCBUILDINGSTOREY', F, fl.name, pf, '$', '$,.ELEMENT.,' + R(z)), items = [], spaces = [];
+      storeys.push(st);
+      g.walls.forEach(function (w) {
+        var pw = place(pf, [w.a[0], w.a[1], 0], [w.u[0], w.u[1], 0]);
+        var ax = put('IFCPOLYLINE((' + pt([0, 0]) + ',' + pt([w.len, 0]) + '))');
+        var el = ent('IFCWALLSTANDARDCASE', F + w.id, w.name, pw, shape(solid([[0, 0], [w.len, 0], [w.e1, w.t], [w.e0, w.t]], 0, w.h), ax), str(w.tKnown ? 'толщина с промера' : 'толщина условная'));
+        items.push(el);
+        var set = sets[w.t] = sets[w.t] || { s: put('IFCMATERIALLAYERSET((' + put('IFCMATERIALLAYER(' + mat + ',' + R(w.t) + ',$)') + '),$)'), w: [] };
+        set.w.push(el);
+        w.ops.forEach(function (o, i) {
+          var id = F + w.id + '/' + i, h = Math.min(o.h, w.h - o.sill);
+          if (o.w < 50 || h < 50) return;
+          var hole = ent('IFCOPENINGELEMENT', id, o.mark, place(pw, [o.off, 0, o.sill]), shape(solid(box(0, o.w, -50, w.t + 50), 0, h)), '$');
+          rel('IFCRELVOIDSELEMENT', id, el, hole);
+          if (o.kind === 'opening') return;
+          var y = w.t / 2, T = o.kind === 'door' ? 'IFCDOOR' : 'IFCWINDOW';
+          var fill = ent(T, id + 'f', o.mark, place(pw, [o.off, 0, o.sill]), shape(solid(box(0, o.w, y - 25, y + 25), 0, h)), '$,' + R(h) + ',' + R(o.w));
+          rel('IFCRELFILLSELEMENT', id, hole, fill); items.push(fill);
+        });
+      });
+      g.rooms.forEach(function (r, i) {
+        spaces.push(ent('IFCSPACE', F + 'r' + i, String(i + 1), place(pf), shape(solid(r.poly.slice().reverse(), 0, r.h)), str(r.name) + ',.ELEMENT.,.INTERNAL.,$'));
+      });
+      if (items.length) rel('IFCRELCONTAINEDINSPATIALSTRUCTURE', F, '(' + items.join(',') + ')', st);
+      if (spaces.length) rel('IFCRELAGGREGATES', F, st, '(' + spaces.join(',') + ')');
+      z += top + 300;           // перекрытие условно 300 мм
+    });
+    rel('IFCRELAGGREGATES', 'b', bld, '(' + storeys.join(',') + ')');
+    Object.keys(sets).forEach(function (t) { rel('IFCRELASSOCIATESMATERIAL', t, '(' + sets[t].w.join(',') + ')', put('IFCMATERIALLAYERSETUSAGE(' + sets[t].s + ',.AXIS2.,.POSITIVE.,0.)')); });
+    return "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]'),'2;1');\nFILE_NAME(" + str(key + '.ifc') + ",'" + new Date().toISOString().slice(0, 19) +
+      "',(''),(''),'Obmer','Obmer','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
+  }
+
   function demo() {     // пример без лидара: Г-образная комната, повёрнута на 17°, с шумом
     var Q = [[0, 0], [5.2, 0], [5.2, 2.4], [3.1, 2.4], [3.1, 4.3], [0, 4.3]], a = 17 * RAD, H = 2.72;
     function T(x, y) { return [x * Math.cos(a) - y * Math.sin(a) + 1.3, x * Math.sin(a) + y * Math.cos(a) - 0.4]; }
@@ -881,7 +1065,8 @@ var Obmer = (function () {
 
   return {
     importRooms: importRooms, importScan: function (raw) { return importRooms(raw)[0]; }, compute: compute, view: view, dxf: dxf, demo: demo,
-    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf,
+    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf, assemble: assemble, ifc: ifc,
+    ifcText: function (s) { return ifc(JSON.parse(s)); },
     // строковые обёртки для Swift
     outsideJSON: function (s) { return JSON.stringify(importOutside(JSON.parse(s))); },
     roofJSON: function (s) { return JSON.stringify(roofView(JSON.parse(s))); },

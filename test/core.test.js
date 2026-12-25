@@ -152,3 +152,24 @@ test('DXF снаружи, крыши и этажа без мусора', () => {
   for (const s of files) { assert.ok(!/NaN|undefined|null|Infinity/.test(s)); assert.ok(s.endsWith('EOF\r\n')); }
   assert.ok(files[1].includes('Итого'));
 });
+
+test('сборка этажа: комнаты раздвинуты на толщину общей стены, размеры в чистоте те же', () => {
+  const g = O.assemble(O.importRooms(flat()));
+  assert.equal(g.clusters, 1); assert.equal(g.walls.length, 5 + 8 - 1);
+  const top = Math.max(...g.rooms[0].poly.map(p => p[1])), low = Math.min(...g.rooms[1].poly.map(p => p[1]));
+  assert.ok(Math.abs(low - top - 200) <= 2, low - top);
+  assert.equal(g.walls.flatMap(w => w.ops).filter(o => o.mark && o.kind === 'opening').length, 2);
+});
+test('IFC: ссылки целы, GUID уникальны и постоянны, число полей по схеме', () => {
+  const f = { name: 'Дом «1»', floors: [{ name: '1 этаж', rooms: O.importRooms(flat()) }, { name: '2 этаж', rooms: [O.importScan(scan(RECT)), O.importScan(scan(LSH))] }] };
+  const s = O.ifc(f), ids = new Set(), guids = []; assert.ok(/^[\x0a\x20-\x7e]*$/.test(s)); assert.ok(!/NaN|undefined|null|Infinity/.test(s));
+  const N = { IFCWALLSTANDARDCASE: 8, IFCOPENINGELEMENT: 8, IFCDOOR: 10, IFCWINDOW: 10, IFCSPACE: 11, IFCBUILDINGSTOREY: 10, IFCBUILDING: 12, IFCSITE: 14, IFCPROJECT: 9, IFCOWNERHISTORY: 8, IFCRELAGGREGATES: 6,
+    IFCRELVOIDSELEMENT: 6, IFCRELFILLSELEMENT: 6, IFCRELCONTAINEDINSPATIALSTRUCTURE: 6, IFCRELASSOCIATESMATERIAL: 6, IFCMATERIALLAYERSETUSAGE: 4, IFCMATERIALLAYERSET: 2, IFCMATERIALLAYER: 3, IFCGEOMETRICREPRESENTATIONCONTEXT: 6, IFCPERSON: 8, IFCORGANIZATION: 5, IFCEXTRUDEDAREASOLID: 4 };
+  for (const l of s.split('DATA;')[1].split('\n').filter(x => x[0] === '#')) {
+    const [, id, type, body] = l.match(/^(#\d+)=([A-Z0-9]+)\((.*)\);$/);
+    const bare = body.replace(/'(?:[^']|'')*'/g, 'S'); (bare.match(/#\d+/g) || []).forEach(x => assert.ok(ids.has(x), type + ' -> ' + x)); ids.add(id);
+    let d = 0, c = 1; for (const ch of bare) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && !d) c++; } if (N[type]) assert.equal(c, N[type], type);
+    const g = body.match(/^'([0-3][0-9A-Za-z_$]{21})',#/); if (g) guids.push(g[1]); if (/^IFC(WALL|DOOR|WINDOW|SPACE|REL|SITE|BUILD|PROJ|OPEN)/.test(type)) assert.ok(g, type);
+  }
+  assert.equal(new Set(guids).size, guids.length); const g2 = O.ifc(f).match(/'[0-3][0-9A-Za-z_$]{21}'/g); assert.deepEqual(g2.map(x => x.slice(1, -1)), guids);
+});
