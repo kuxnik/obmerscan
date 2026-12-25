@@ -173,3 +173,25 @@ test('IFC: ссылки целы, GUID уникальны и постоянны,
   }
   assert.equal(new Set(guids).size, guids.length); const g2 = O.ifc(f).match(/'[0-3][0-9A-Za-z_$]{21}'/g); assert.deepEqual(g2.map(x => x.slice(1, -1)), guids);
 });
+
+test('PDF: всё внутри рамки, штамп свободен, листы пронумерованы', () => {
+  const house = O.importOutside(walk(HOUSE, 1, [0, 0], [{ id: 'o', kind: 'window', wall: 0, off: 1, w: 1.5, h: 1.4, sill: 0.9 }]));
+  const pages = O.pdfPages({ name: 'Дом', date: '25.12.2026', floors: [{ name: '1 этаж', rooms: O.importRooms(flat()) }], outside: [house], roof: { kind: 'gable', L: 10000, W: 8000, rise: 2500, over: 500, scale: 100 } });
+  assert.ok(pages.length >= 8, pages.length);
+  for (const [i, p] of pages.entries()) for (const e of p.prims) {
+    assert.ok(e.p.every(Number.isFinite)); if (e.lay === 'FRAME') continue;
+    const [x, y] = e.p; assert.ok(x > 19 && x < p.w - 4 && y > 4 && y < p.h - 4, `лист ${i + 1}: ${e.k} ${x} ${y}`);
+    assert.ok(!(x > p.w - 190 && y < 60), `лист ${i + 1}: на штампе ${e.s || e.k}`);
+  }
+  assert.throws(() => O.pdfPages({ floors: [] }), /нечего/);
+});
+test('3D: объём стен сходится, значки в пределах 0..1', () => {
+  const f = { floors: [{ name: '1', rooms: [O.importScan(scan(RECT))] }], outside: [], mode: 'iso' }, s = O.scene(f);
+  let vol = 0; for (const g of s.groups) if (g.c === 'wall' || g.c === 'cap') for (let i = 0; i < g.v.length; i += 9) {
+    const [a, b, c, d, e, f2, g2, h, k] = g.v.slice(i, i + 9); vol += (a * (e * k - f2 * h) - b * (d * k - f2 * g2) + c * (d * h - e * g2)) / 6; }
+  assert.ok(Math.abs(vol - (5.4 * 3.4 - 15) * 2.7) < 0.02, vol);
+  const house = O.importOutside(walk(HOUSE, 1));
+  for (const kind of ['gable', 'hip', 'shed', 'flat']) for (const mode of ['iso', 'top']) for (const x of [f, { floors: [], outside: [house], roof: { kind, L: 10000, W: 8000, rise: 2500, over: 500 } }]) {
+    const ic = O.icon({ ...x, mode }); assert.ok(ic.length > 3); assert.ok(ic.every(q => q.p.every(v => v >= 0 && v <= 1)));
+  }
+});

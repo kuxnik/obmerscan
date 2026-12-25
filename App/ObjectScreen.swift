@@ -1,4 +1,5 @@
 import AVFoundation
+import QuickLook
 import RoomPlan
 import SwiftUI
 
@@ -19,6 +20,8 @@ struct ObjectScreen: View {
     @State private var walked: OutsideInput? = nil
     @State private var share: ShareFile? = nil
     @State private var error: String? = nil
+    @State private var pdf: URL? = nil
+    @State private var model3D: BuildingFile? = nil
     @State private var info: String? = nil
 
     private var files: [RoomFile] { store.rooms.filter { $0.object == object.id } }
@@ -40,10 +43,27 @@ struct ObjectScreen: View {
         .navigationTitle(store.objects.first { $0.id == object.id }?.name ?? object.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("IFC для ArchiCAD", systemImage: "cube.transparent") {
-                attempt { share = ShareFile(url: try store.exportIFC(object)) }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("3D", systemImage: "rotate.3d") { attempt { model3D = try store.building(object) } }
+                    .disabled(files.isEmpty)
             }
-            .disabled(!files.contains { !$0.outside })
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("PDF с рамками", systemImage: "doc.richtext") { attempt { pdf = try store.exportPDF(object) } }
+                    Button("IFC для ArchiCAD", systemImage: "cube.transparent") {
+                        attempt { share = ShareFile(url: try store.exportIFC(object)) }
+                    }
+                    .disabled(!files.contains { !$0.outside })
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Экспорт")
+                .disabled(files.isEmpty && store.roof(object.id) == nil)
+            }
+        }
+        .quickLookPreview($pdf)
+        .fullScreenCover(isPresented: Binding(get: { model3D != nil }, set: { if !$0 { model3D = nil } })) {
+            if let model3D { SceneScreen(file: model3D) }
         }
         .onAppear { store.reload() }
         .fullScreenCover(isPresented: $scanning, onDismiss: finishScan) {
@@ -126,7 +146,8 @@ struct ObjectScreen: View {
 
     private func row(_ room: RoomFile) -> some View {
         Button { open(room) } label: {
-            HStack {
+            HStack(spacing: 12) {
+                PlanIcon(polys: store.icons[room.id], size: 52)
                 Text(room.name).foregroundStyle(.primary)
                 Spacer()
                 Text(area(room.area)).foregroundStyle(.secondary).monospacedDigit()

@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 private enum Editing: Identifiable {
@@ -25,7 +26,8 @@ struct RoomScreen: View {
     @State private var editing: Editing? = nil
     @State private var selected: String? = nil
     @State private var share: ShareFile? = nil
-    @State private var showFacade = false
+    @State private var look = 0
+    @State private var pdf: URL? = nil
 
     var body: some View {
         Group {
@@ -41,6 +43,7 @@ struct RoomScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
+                Button("PDF с рамкой", systemImage: "doc.richtext") { exportPDF() }
                 Button("DXF для ZWCAD", systemImage: "square.and.arrow.up") { exportDXF() }
                 if let url = store.usdz(file.id) {
                     Button("3D-модель (USDZ)", systemImage: "cube") { share = ShareFile(url: url) }
@@ -56,6 +59,7 @@ struct RoomScreen: View {
             if let model { sheet(item, model) }
         }
         .sheet(item: $share) { ActivityView(url: $0.url) }
+        .quickLookPreview($pdf)
         .alert("Ошибка", isPresented: Binding(get: { error != nil && model != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -64,14 +68,17 @@ struct RoomScreen: View {
     @ViewBuilder
     private func content(_ model: RoomModel, _ plan: Plan) -> some View {
         VStack(spacing: 0) {
-            Picker("Вид", selection: $showFacade) {
-                Text("План").tag(false)
-                Text(model.isOutside ? "Фасады" : "Развёртки").tag(true)
+            Picker("Вид", selection: $look) {
+                Text("План").tag(0)
+                Text(model.isOutside ? "Фасады" : "Развёртки").tag(1)
+                Text("3D").tag(2)
             }
             .pickerStyle(.segmented)
             .padding(8)
             Group {
-                if showFacade {
+                if look == 2 {
+                    if let scene = try? Core.shared.scene(Store.single(model)) { SceneBox(scene: scene) }
+                } else if look == 1 {
                     PlanCanvas(prims: plan.facade, bounds: plan.facadeBounds)
                 } else {
                     PlanCanvas(prims: plan.prims, bounds: plan.bounds, walls: plan.walls, selected: selected) { id in edit(id) }
@@ -221,6 +228,11 @@ struct RoomScreen: View {
             model = m
             try store.save(m, id: file.id)
         } catch { self.error = error.localizedDescription }
+    }
+
+    private func exportPDF() {
+        guard let model else { return }
+        do { pdf = try store.exportPDF(model, id: file.id) } catch { self.error = error.localizedDescription }
     }
 
     private func exportDXF() {

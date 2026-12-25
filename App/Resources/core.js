@@ -601,7 +601,7 @@ var Obmer = (function () {
       out: out,
       line: function (x1, y1, x2, y2, lay, w) { out.push({ k: 'l', lay: lay, w: (w || 0) * S, p: [x1, y1, x2, y2] }); },
       poly: function (pts, lay, w) { pts.forEach(function (a, i) { var b = pts[(i + 1) % pts.length]; P.line(a[0], a[1], b[0], b[1], lay, w); }); },
-      text: function (x, y, s, h, al, lay, rot) { out.push({ k: 't', lay: lay || 'OBMER-TEXT', w: 0, p: [x, y, h * S, rot || 0], s: String(s), al: al || 0 }); },
+      text: function (x, y, s, h, al, lay, rot, mw) { out.push({ mw: mw ? mw * S : undefined, k: 't', lay: lay || 'OBMER-TEXT', w: 0, p: [x, y, h * S, rot || 0], s: String(s), al: al || 0 }); },
       // размерная цепочка: горизонтальная (vert=false) на высоте at или вертикальная на x=at
       dims: function (stops, at, from, vert, labels) {
         var L = 'OBMER-DIM', sg = at < from ? -1 : 1;
@@ -621,7 +621,7 @@ var Obmer = (function () {
         var all = [cols.map(function (c) { return c[0]; })].concat(rows), X;
         all.forEach(function (row, i) {
           X = x;
-          row.forEach(function (v, j) { P.text(X + cols[j][1] * S / 2, y - RH * (i + 1) + 1.8 * S, v, 2.5, 1); X += cols[j][1] * S; });
+          row.forEach(function (v, j) { P.text(X + cols[j][1] * S / 2, y - RH * (i + 1) + 1.8 * S, v, 2.5, 1, 'OBMER-TEXT', 0, cols[j][1] - 1.5); X += cols[j][1] * S; });
           P.line(x, y - RH * (i + 1), x + W, y - RH * (i + 1), 'OBMER-TABLE', i === 0 || i === all.length - 1 ? 0.5 : 0);
         });
         var bot = y - RH * all.length;
@@ -638,15 +638,16 @@ var Obmer = (function () {
     return prims.map(function (e) {
       var p = e.p.slice(); p[0] += dx; p[1] += dy;
       if (e.k === 'l') { p[2] += dx; p[3] += dy; }
-      return { k: e.k, lay: e.lay, w: e.w, p: p, s: e.s, al: e.al };
+      return { k: e.k, lay: e.lay, w: e.w, p: p, s: e.s, al: e.al, mw: e.mw };
     });
   }
 
   // Развёртки стен (внутри) или фасады (снаружи): смотрим на стену, начало слева.
-  function facades(m, r) {
-    var S = m.scale || 50, P = pen(S), x = 0, H = r.height;
+  function facadeBlocks(m, r) {
+    var S = m.scale || 50, x = 0, H = r.height, blocks = [];
     r.walls.forEach(function (w) {
       if (w.len < 300) return;
+      var P = pen(S);
       var ops = r.openings.filter(function (o) { return o.wall === w.id; }), st = [0];
       P.poly([[x, 0], [x + w.len, 0], [x + w.len, H], [x, H]], 'OBMER-WALL', 0.5);
       if (m.outside) P.line(x - 6 * S, 0, x + w.len + 6 * S, 0, 'OBMER-WALL', 0.8);
@@ -663,14 +664,19 @@ var Obmer = (function () {
       P.dims([x, x + w.len], (st.length > 2 ? -16 : -8) * S, 0, false, [w.len + (w.measured ? '' : '*')]);
       P.dims([0, H], x - 8 * S, x, true, [H + (r.heightMeasured ? '' : '*')]);
       P.text(x + w.len / 2, H + 5 * S, (m.outside ? 'Фасад, стена ' : 'Стена ') + w.n, 3.5, 1);
-      x += w.len + 24 * S;
+      blocks.push(P.out);
     });
-    return P.out;
+    return blocks;
+  }
+  function facades(m, r) {
+    var x = 0, S = m.scale || 50, out = [];
+    facadeBlocks(m, r).forEach(function (b) { var q = bounds(b); out = out.concat(shift(b, x - q[0], 0)); x += q[2] - q[0] + 10 * S; });
+    return out;
   }
 
-  function sheetExtras(m, r, prims) {         // заголовок, таблицы, примечания, развёртки под планом
-    var S = m.scale || 50, b = bounds(prims), P = pen(S), x = b[0], y = b[1] - 12 * S, st = r.heightMeasured ? '' : '*';
-    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, (m.outside ? 'Обмер снаружи. ' : 'Обмерный план. ') + m.name, 5, 1);
+  function sheetTitle(m) { return (m.outside ? 'Обмер снаружи. ' : 'Обмерный план. ') + m.name; }
+  function infoBlock(m, r) {                  // таблицы и примечания, вниз от (0, 0)
+    var S = m.scale || 50, P = pen(S), x = 0, y = 0, st = r.heightMeasured ? '' : '*';
     if (m.outside)
       y = P.table(x, y, 'Показатели по наружному контуру', [['Площадь, кв.м', 28], ['Периметр, м', 25], ['Высота стен, мм', 30], ['Стены без проёмов, кв.м', 45]],
         [[fmt(r.area, 2), fmt(r.perimeter, 2), r.height + st, fmt(r.wallArea, 1)]]) - 12 * S;
@@ -687,10 +693,20 @@ var Obmer = (function () {
     if (unk.length) nt.push('Толщина стен ' + unk.join(', ') + ' показана условно (' + DEFAULT_T + ' мм).');
     if (r.openings.some(function (o) { return o.kind === 'door'; })) nt.push('Сторону открывания дверей проверить по месту.');
     r.warnings.forEach(function (s) { nt.push('Внимание: ' + s); });
-    nt.forEach(function (s) { P.text(x, y, s, 2.5); y -= 4.5 * S; });
-    var f = facades(m, r);
-    if (f.length) { var fb = bounds(f); P.out = P.out.concat(shift(f, x - fb[0], y - 8 * S - fb[3])); }
+    nt.forEach(function (s) { wrap(s, 108).forEach(function (l) { P.text(x, y, l, 2.5); y -= 4.5 * S; }); });
     return P.out;
+  }
+  function wrap(s, n) {
+    var out = [''];
+    s.split(' ').forEach(function (w) { var l = out[out.length - 1]; if (l && l.length + w.length >= n) out.push(w); else out[out.length - 1] = l ? l + ' ' + w : w; });
+    return out;
+  }
+  function sheetExtras(m, r, prims) {         // DXF: заголовок, таблицы, примечания, развёртки под планом
+    var S = m.scale || 50, b = bounds(prims), P = pen(S);
+    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, sheetTitle(m), 5, 1);
+    var info = shift(infoBlock(m, r), b[0], b[1] - 12 * S), out = P.out.concat(info), f = facades(m, r);
+    if (f.length) { var fb = bounds(f); out = out.concat(shift(f, b[0] - fb[0], bounds(info)[1] - 8 * S - fb[3])); }
+    return out;
   }
 
   // ---------------------------------------------------------------- обмер снаружи
@@ -780,17 +796,21 @@ var Obmer = (function () {
     return { r: r, prims: P.out };
   }
   function roofView(f) { var d = roofDraw(f), r = d.r; r.prims = d.prims; r.bounds = bounds(d.prims); return r; }
-  function roofDxf(f) {
-    var d = roofDraw(f), r = d.r, S = f.scale || 100, b = bounds(d.prims), P = pen(S), y;
-    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, 'План крыши. ' + (f.name || ''), 5, 1);
+  function roofInfo(f, r) {
+    var S = f.scale || 100, P = pen(S), y;
     var rows = [['Тип', ROOF[r.kind]], ['Площадь кровли, кв.м', fmt(r.area, 1)], ['Площадь в плане, кв.м', fmt(r.planArea, 1)], ['Свес, мм', r.over]];
     if (r.kind !== 'flat') rows.push(['Уклон', fmt(r.angle, 1) + '\u00B0 (' + fmt(r.percent, 0) + '%)'], ['Высота конька над стенами, мм', r.rise], ['Длина ската со свесом, мм', r.rafter]);
     if (r.kind === 'gable' || r.kind === 'hip') rows.push(['Длина конька, мм', r.ridge]);
     if (r.kind === 'hip') rows.push(['Длина диагонального ребра, мм', r.hip]);
-    y = P.table(b[0], b[1] - 14 * S, 'Показатели', [['Показатель', 65], ['Значение', 35]], rows) - 6 * S;
-    P.text(b[0], y, 'Геометрия по скатам без толщины кровли и стропил. Свес одинаковый со всех сторон, скаты вальмы одного уклона.', 2.5);
-    r.warnings.forEach(function (s) { y -= 4.5 * S; P.text(b[0], y, s, 2.5); });
-    return toDxf(d.prims.concat(P.out), S);
+    y = P.table(0, 0, 'Показатели', [['Показатель', 65], ['Значение', 35]], rows) - 6 * S;
+    wrap('Геометрия по скатам без толщины кровли и стропил. Свес одинаковый со всех сторон, скаты вальмы одного уклона.', 108).forEach(function (l) { P.text(0, y, l, 2.5); y -= 4.5 * S; });
+    r.warnings.forEach(function (s) { P.text(0, y, s, 2.5); y -= 4.5 * S; });
+    return P.out;
+  }
+  function roofDxf(f) {
+    var d = roofDraw(f), S = f.scale || 100, b = bounds(d.prims), P = pen(S);
+    P.text((b[0] + b[2]) / 2, b[3] + 8 * S, 'План крыши. ' + (f.name || ''), 5, 1);
+    return toDxf(d.prims.concat(P.out, shift(roofInfo(f, d.r), b[0], b[1] - 14 * S)), S);
   }
 
   // ---------------------------------------------------------------- этаж: комнаты рядом и экспликация
@@ -861,6 +881,273 @@ var Obmer = (function () {
     });
     p(0, 'ENDSEC'); p(0, 'EOF');
     return g.join('\n').replace(/\n/g, '\r\n') + '\r\n';
+  }
+
+  // ---------------------------------------------------------------- PDF: листы с рамкой и штампом
+  var SHEETS = [['A4', 210, 297], ['A3', 420, 297], ['A2', 594, 420], ['A1', 841, 594]];
+  var SCALES = [20, 25, 50, 100, 200, 500];
+  function toPaper(prims, S, x, y) {
+    return prims.map(function (e) {
+      var p = e.p.map(function (v) { return v / S; });
+      if (e.k === 'a') { p[3] = e.p[3]; p[4] = e.p[4]; }
+      if (e.k === 't') p[3] = e.p[3];
+      p[0] += x; p[1] += y;
+      if (e.k === 'l') { p[2] += x; p[3] += y; }
+      return { k: e.k, lay: e.lay, w: e.w / S, p: p, s: e.s, al: e.al, mw: e.mw && e.mw / S };
+    });
+  }
+  function frame(W, H, t) {     // рамка и основная надпись формы 3 (ГОСТ Р 21.101)
+    var P = pen(1), F = 'FRAME', x0 = W - 190, y0 = 5, i, x;
+    P.poly([[20, 5], [W - 5, 5], [W - 5, H - 5], [20, H - 5]], F, 0.5);
+    P.poly([[x0, y0], [W - 5, y0], [W - 5, y0 + 55], [x0, y0 + 55]], F, 0.5);
+    for (i = 1; i < 11; i++) P.line(x0, y0 + 5 * i, x0 + 65, y0 + 5 * i, F, i === 6 || i === 7 ? 0.5 : 0);
+    [10, 20, 30, 40, 55, 65].forEach(function (d, k) { P.line(x0 + d, k === 0 || k === 2 ? y0 + 30 : y0, x0 + d, y0 + 55, F, 0.5); });
+    function cell(a, b, y, s, h) { P.text((a + b) / 2, y - h / 2, s, h, 1, F, 0, b - a - 1.5); }
+    ['Изм.', 'Кол.уч.', 'Лист', '№ док.', 'Подп.', 'Дата'].forEach(function (s, k) { var e = [0, 10, 20, 30, 40, 55, 65]; cell(x0 + e[k], x0 + e[k + 1], y0 + 32.5, s, 2.5); });
+    P.text(x0 + 1, y0 + 26.3, 'Обмерил', 2.5, 0, F); P.text(x0 + 1, y0 + 21.3, 'Проверил', 2.5, 0, F);
+    x = x0 + 65;
+    P.line(x, y0 + 45, W - 5, y0 + 45, F, 0.5); P.line(x, y0 + 30, W - 5, y0 + 30, F, 0.5); P.line(x, y0 + 15, W - 5, y0 + 15, F, 0.5);
+    P.line(x + 70, y0, x + 70, y0 + 30, F, 0.5); P.line(x + 70, y0 + 25, W - 5, y0 + 25, F, 0.5);
+    P.line(x + 85, y0 + 15, x + 85, y0 + 30, F, 0.5); P.line(x + 100, y0 + 15, x + 100, y0 + 30, F, 0.5);
+    cell(x, W - 5, y0 + 37.5, t.object, 5);
+    cell(x, x + 70, y0 + 22.5, t.part, 3.5); 
+    var name = wrap(t.title, 34).slice(0, 3);
+    name.forEach(function (l, k) { cell(x, x + 70, y0 + 7.5 + (name.length - 1) * 2.4 - 4.8 * k, l, 3); });
+    [['Стадия', 'ОИ', 70, 85], ['Лист', t.n, 85, 100], ['Листов', t.of, 100, 120]].forEach(function (c) {
+      cell(x + c[2], x + c[3], y0 + 27.5, c[0], 2.5); cell(x + c[2], x + c[3], y0 + 20, c[1], 3.5);
+    });
+    cell(x + 70, x + 120, y0 + 10, t.scale ? 'Масштаб 1:' + t.scale : '', 3); cell(x + 70, x + 120, y0 + 5, t.date, 2.5);
+    return P.out;
+  }
+  // Главный вид и таблицы: рядом или друг под другом, на наименьшем подходящем формате.
+  function compose(make, scale) {
+    var list = [scale].concat(SCALES.filter(function (x) { return x > scale; }));
+    for (var i = 0; i < list.length; i++) {
+      var S = list[i], c = make(S), a = bounds(c.main), b = c.info.length ? bounds(c.info) : [0, 0, 0, 0];
+      var aw = (a[2] - a[0]) / S, ah = (a[3] - a[1]) / S, bw = (b[2] - b[0]) / S, bh = (b[3] - b[1]) / S;
+      for (var k = 0; k < SHEETS.length; k++) {
+        var W = SHEETS[k][1], H = SHEETS[k][2], X = 24, top = H - 21, free = top - 64, iw = W - 33;
+        function title() { var P = pen(1); P.text((X + W - 9) / 2, H - 14, c.title, 5, 1, 'OBMER-TEXT', 0, iw); return P.out; }
+        if (Math.max(aw, bw) <= iw && ah + 10 + bh <= free)
+          return { W: W, H: H, S: S, prims: title().concat(toPaper(c.main, S, X + (iw - aw) / 2 - a[0] / S, top - a[3] / S), toPaper(c.info, S, X - b[0] / S, top - ah - 10 - b[3] / S)) };
+        if (aw + 12 + bw <= iw && bh <= free && (ah <= free || (ah <= H - 30 && aw + 12 <= W - 190 - X)))
+          return { W: W, H: H, S: S, prims: title().concat(toPaper(c.main, S, X - a[0] / S, top - a[3] / S), toPaper(c.info, S, W - 9 - bw - b[0] / S, top - b[3] / S)) };
+      }
+    }
+    throw new Error('Чертёж не помещается на лист А1 даже в масштабе 1:500.');
+  }
+  function packSheets(make, scale, title) {    // развёртки рядами, сколько нужно листов
+    var list = [scale].concat(SCALES.filter(function (x) { return x > scale; }));
+    for (var i = 0; i < list.length; i++) {
+      var S = list[i], bl = make(S).map(function (b) { var q = bounds(b); return { p: b, q: q, w: (q[2] - q[0]) / S, h: (q[3] - q[1]) / S }; });
+      if (!bl.length) return [];
+      for (var k = 0; k < SHEETS.length; k++) {
+        var W = SHEETS[k][1], H = SHEETS[k][2], top = H - 21, iw = W - 33;
+        if (bl.some(function (b) { return b.w > iw || b.h > top - 64; })) continue;
+        var pages = [], cur = null, x, y, row;
+        bl.forEach(function (b) {
+          if (cur && x + b.w > W - 9) { x = 24; y -= row + 8; row = 0; }
+          if (!cur || y - b.h < 64) { cur = { W: W, H: H, S: S, prims: [] }; pages.push(cur); x = 24; y = top; row = 0;
+            var P = pen(1); P.text((24 + W - 9) / 2, H - 14, title, 5, 1, 'OBMER-TEXT', 0, iw); cur.prims = P.out; }
+          cur.prims = cur.prims.concat(toPaper(b.p, S, x - b.q[0] / S, y - b.q[3] / S));
+          x += b.w + 10; row = Math.max(row, b.h);
+        });
+        return pages;
+      }
+    }
+    return [];
+  }
+  function withScale(m, S) { var c = JSON.parse(JSON.stringify(m)); c.scale = S; return c; }
+
+  // план этажа в сборе
+  function floorMain(g, S) {
+    var P = pen(S);
+    g.walls.forEach(function (w) {
+      function at(x, y) { return [w.a[0] + w.u[0] * x + w.out[0] * y, w.a[1] + w.u[1] * x + w.out[1] * y]; }
+      function ln(a, b, lay, th) { P.line(a[0], a[1], b[0], b[1], lay, th); }
+      strips(w).forEach(function (q) {
+        if (!q.open) {
+          ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-WALL', 0.5); ln(at(q.b0, w.t), at(q.b1, w.t), 'OBMER-WALL', 0.5);
+          if (q.first === false) ln(at(q.a0, 0), at(q.a0, w.t), 'OBMER-WALL', 0.5);
+          if (q.last === false) ln(at(q.a1, 0), at(q.a1, w.t), 'OBMER-WALL', 0.5);
+        } else if (q.kind === 'window') [0, 0.42, 0.58, 1].forEach(function (d) { ln(at(q.a0, w.t * d), at(q.a1, w.t * d), 'OBMER-OPEN'); });
+        else {
+          ln(at(q.a0, 0), at(q.a1, 0), 'OBMER-HID'); ln(at(q.a0, w.t), at(q.a1, w.t), 'OBMER-HID');
+          if (q.kind === 'door') ln(at(q.a0, w.t / 2), at(q.a1, w.t / 2), 'OBMER-OPEN', 0.35);
+        }
+      });
+    });
+    g.rooms.forEach(function (r, i) {
+      var c = labelPoint(r.poly), t = fmt(r.area, 2);
+      P.text(c[0], c[1] + 2 * S, r.name, 3.5, 1);
+      P.text(c[0], c[1] - 3.5 * S, t, 3, 1);
+      P.line(c[0] - t.length * S, c[1] - 4.5 * S, c[0] + t.length * S, c[1] - 4.5 * S, 'OBMER-TEXT');
+    });
+    var b = bounds(P.out);
+    P.dims([b[0], b[2]], b[1] - 9 * S, b[1], false); P.dims([b[1], b[3]], b[0] - 9 * S, b[0], true);
+    return P.out;
+  }
+  // куски стены между краями проёмов: внутренняя грань a0..a1, наружная b0..b1
+  function strips(w) {
+    var bp = [0, w.len], out = [];
+    w.ops.forEach(function (o) { [o.off, o.off + o.w].forEach(function (v) { bp.push(Math.max(0, Math.min(w.len, v))); }); });
+    bp.sort(function (a, b) { return a - b; });
+    for (var i = 0; i + 1 < bp.length; i++) {
+      var a = bp[i], b = bp[i + 1];
+      if (b - a < 1) continue;
+      var o = w.ops.filter(function (q) { return q.off < (a + b) / 2 && q.off + q.w > (a + b) / 2; });
+      out.push({ a0: a, a1: b, b0: a < 1 ? w.e0 : a, b1: b > w.len - 1 ? w.e1 : b, ops: o, open: o.length > 0, kind: o.length ? o[0].kind : null, first: a < 1, last: b > w.len - 1 });
+    }
+    return out;
+  }
+
+  // f: {name, date, floors:[{name, rooms}], outside:[модели], roof}
+  function pdfPages(f) {
+    var pages = [];
+    function push(list, part, title) { [].concat(list).forEach(function (p) { p.part = part; p.title = title; pages.push(p); }); }
+    function room(m, part) {
+      push(compose(function (S) { var c = withScale(m, S), r = compute(c); return { main: draw(c, r), info: infoBlock(c, r), title: sheetTitle(c) }; }, m.scale || 50), part, sheetTitle(m));
+      var t = (m.outside ? 'Фасады. ' : 'Развёртки стен. ') + m.name;
+      push(packSheets(function (S) { var c = withScale(m, S); return facadeBlocks(c, compute(c)); }, m.scale || 50, t), part, t);
+    }
+    (f.floors || []).forEach(function (fl) {
+      if (fl.rooms.length > 1) {
+        var g = assemble(fl.rooms), sum = 0;
+        push(compose(function (S) {
+          var P = pen(S), y; sum = 0;
+          y = P.table(0, 0, 'Экспликация помещений', [['№', 10], ['Наименование', 60], ['Площадь, кв.м', 30], ['Высота, мм', 25]],
+            g.rooms.map(function (r, i) { sum += r.area; return [i + 1, r.name, fmt(r.area, 2), r.h]; }).concat([['', 'Итого', fmt(sum, 2), '']])) - 6 * S;
+          ['Размеры комнат — на листах помещений.', 'Толщина стен без промера условно ' + DEFAULT_T + ' мм.'].concat(g.clusters > 1 ? ['Комнаты из разных сканов поставлены рядом, их взаимное положение условно.'] : [])
+            .forEach(function (s) { wrap(s, 80).forEach(function (l) { P.text(0, y, l, 2.5); y -= 4.5 * S; }); });
+          return { main: floorMain(g, S), info: P.out, title: 'План. ' + fl.name };
+        }, 100), fl.name, 'План. ' + fl.name);
+      }
+      fl.rooms.forEach(function (m) { room(m, fl.name); });
+    });
+    (f.outside || []).forEach(function (m) { room(m, 'Обмер снаружи'); });
+    if (f.roof) push(compose(function (S) { var c = withScale(f.roof, S), d = roofDraw(c); return { main: d.prims, info: roofInfo(c, d.r), title: 'План крыши' }; }, f.roof.scale || 100), 'Крыша', 'План крыши');
+    if (!pages.length) throw new Error('Печатать пока нечего: нет ни одного обмера.');
+    return pages.map(function (p, i) {
+      return { w: p.W, h: p.H, prims: frame(p.W, p.H, { object: f.name || 'Объект', part: p.part, title: p.title, n: i + 1, of: pages.length, scale: p.S, date: f.date || '' }).concat(p.prims) };
+    });
+  }
+
+  // ---------------------------------------------------------------- 3D: просмотр и значки
+  // Призмы {poly (против часовой), z, h, c}. f — как у pdfPages.
+  function solids(f) {
+    var out = [], z = 0;
+    function wall(w, z0) {
+      function at(x, y) { return [w.a[0] + w.u[0] * x + w.out[0] * y, w.a[1] + w.u[1] * x + w.out[1] * y]; }
+      strips(w).forEach(function (q) {
+        var holes = q.ops.map(function (o) { return [Math.max(0, o.sill), Math.min(w.h, o.sill + o.h)]; }).sort(function (a, b) { return a[0] - b[0]; }), y = 0;
+        var poly = [at(q.a0, 0), at(q.a1, 0), at(q.b1, w.t), at(q.b0, w.t)];
+        holes.concat([[w.h, w.h]]).forEach(function (h) {
+          if (h[0] - y > 5) out.push({ poly: poly, z: z0 + y, h: h[0] - y, c: 'wall', cap: h[0] >= w.h - 5 });
+          y = Math.max(y, h[1]);
+        });
+        q.ops.forEach(function (o) {
+          if (o.kind === 'opening') return;
+          out.push({ poly: [at(q.a0, w.t / 2 - 25), at(q.a1, w.t / 2 - 25), at(q.a1, w.t / 2 + 25), at(q.a0, w.t / 2 + 25)], z: z0 + o.sill, h: Math.min(o.h, w.h - o.sill), c: o.kind });
+        });
+      });
+    }
+    (f.floors || []).forEach(function (fl) {
+      if (!fl.rooms.length) return;
+      var g = assemble(fl.rooms);
+      g.walls.forEach(function (w) { wall(w, z); });
+      g.rooms.forEach(function (r) { out.push({ poly: r.poly.slice().reverse(), z: z - 30, h: 30, c: 'floor' }); });
+      z += Math.max.apply(null, g.rooms.map(function (r) { return r.h; })) + 300;
+    });
+    var gap = 0, faces = [];
+    (f.outside || []).forEach(function (m, i) {
+      var r = compute(m), xs = r.corners.map(function (p) { return p[0]; }), ys = r.corners.map(function (p) { return p[1]; });
+      var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), N = r.walls.length;
+      function mv(p) { return [p[0] - x0 + gap, p[1] - y0]; }
+      r.walls.forEach(function (w, q) {
+        wall({ a: mv(w.a), u: w.u, out: w.out, len: w.len, t: w.t, h: r.height, e0: dot(sub(r.outer[q], w.a), w.u), e1: dot(sub(r.outer[(q + 1) % N], w.a), w.u),
+               ops: r.openings.filter(function (o) { return o.wall === w.id; }) }, 0);
+      });
+      out.push({ poly: r.corners.map(mv), z: -30, h: 30, c: 'floor' });
+      if (i === 0 && f.roof && N === 4) faces = roofFaces(f.roof, x1 - x0, y1 - y0, r.height);
+      gap += x1 - x0 + 3000;
+    });
+    return { solids: out, faces: faces };
+  }
+  function roofFaces(f, X, Y, H) {        // скаты над прямоугольным домом X×Y
+    var r = roofCompute(f), alongX = (r.L >= r.W) === (X >= Y), L = alongX ? X : Y, W = alongX ? Y : X, o = r.over;
+    var k = r.kind === 'flat' ? 0 : r.rise / (r.kind === 'shed' ? W : W / 2), e = H - o * k, top = H + r.rise, m = W / 2;
+    function P(x, y, z) { return alongX ? [x, y, z] : [y, x, z]; }
+    var q;
+    if (r.kind === 'flat') q = [[P(-o, -o, H), P(L + o, -o, H), P(L + o, W + o, H), P(-o, W + o, H)]];
+    else if (r.kind === 'shed') q = [[P(-o, -o, e), P(L + o, -o, e), P(L + o, W + o, top + o * k), P(-o, W + o, top + o * k)]];
+    else if (r.kind === 'gable') q = [[P(-o, -o, e), P(L + o, -o, e), P(L + o, m, top), P(-o, m, top)], [P(L + o, W + o, e), P(-o, W + o, e), P(-o, m, top), P(L + o, m, top)],
+      [P(0, 0, H), P(0, m, top), P(0, W, H)], [P(L, 0, H), P(L, W, H), P(L, m, top)]];
+    else { var a = Math.min(m, L / 2), b = L - a;
+      q = [[P(-o, -o, e), P(L + o, -o, e), P(b, m, top), P(a, m, top)], [P(L + o, W + o, e), P(-o, W + o, e), P(a, m, top), P(b, m, top)],
+        [P(-o, W + o, e), P(-o, -o, e), P(a, m, top)], [P(L + o, -o, e), P(L + o, W + o, e), P(b, m, top)]]; }
+    return q.map(function (p, i) { return { p: p, c: r.kind === 'gable' && i > 1 ? 'wall' : 'roof' }; });
+  }
+  function earcut(P) {                    // треугольники простого многоугольника (против часовой)
+    var ix = P.map(function (_, i) { return i; }), out = [], guard = 0;
+    while (ix.length > 3 && guard++ < 1000) {
+      for (var i = 0, cut = false; i < ix.length && !cut; i++) {
+        var a = P[ix[(i + ix.length - 1) % ix.length]], b = P[ix[i]], c = P[ix[(i + 1) % ix.length]];
+        if (cross(sub(b, a), sub(c, b)) <= 0) continue;
+        var hit = ix.some(function (k) {
+          var p = P[k];
+          return p !== a && p !== b && p !== c && cross(sub(b, a), sub(p, a)) >= 0 && cross(sub(c, b), sub(p, b)) >= 0 && cross(sub(a, c), sub(p, c)) >= 0;
+        });
+        if (hit) continue;
+        out.push([ix[(i + ix.length - 1) % ix.length], ix[i], ix[(i + 1) % ix.length]]); ix.splice(i, 1); cut = true;
+      }
+      if (!cut) ix.splice(0, 1);          // вырожденная вершина
+    }
+    if (ix.length === 3) out.push(ix);
+    return out;
+  }
+  function scene(f) {                     // метры, Y вверх, центр в нуле
+    var g = solids(f), groups = {}, lo = [1e18, 1e18, 1e18], hi = [-1e18, -1e18, -1e18];
+    function tri(c, a, b, d) { var v = groups[c] = groups[c] || []; [a, b, d].forEach(function (p) { for (var i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); } v.push(p); }); }
+    g.solids.forEach(function (s) {
+      var P = s.poly, a = s.z, b = s.z + s.h;
+      earcut(P).forEach(function (t) {
+        tri(s.cap ? 'cap' : s.c, P[t[0]].concat(b), P[t[1]].concat(b), P[t[2]].concat(b));
+        tri(s.c, P[t[2]].concat(a), P[t[1]].concat(a), P[t[0]].concat(a));
+      });
+      P.forEach(function (p, i) { var q = P[(i + 1) % P.length]; tri(s.c, p.concat(a), q.concat(a), q.concat(b)); tri(s.c, p.concat(a), q.concat(b), p.concat(b)); });
+    });
+    g.faces.forEach(function (x) { for (var i = 1; i + 1 < x.p.length; i++) tri(x.c, x.p[0], x.p[i], x.p[i + 1]); });
+    var c = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0];
+    if (!Object.keys(groups).length) throw new Error('Показывать пока нечего: нет ни одного обмера.');
+    return { size: [(hi[0] - lo[0]) / 1000, (hi[2] - lo[2]) / 1000, (hi[1] - lo[1]) / 1000],
+             groups: Object.keys(groups).map(function (k) { var v = []; groups[k].forEach(function (p) { v.push((p[0] - c[0]) / 1000, p[2] / 1000, -(p[1] - c[1]) / 1000); }); return { c: k, v: v }; }) };
+  }
+  // Значок: iso — объёмный макет со срезанными стенами, иначе вид сверху. Координаты 0..1, Y вниз.
+  function icon(f) {
+    var g = solids(f), iso = f.mode === 'iso', CUT = f.floors && f.floors.length ? 1500 : 1e9, polys = [];
+    var az = 0.5, el = 0.9, ca = Math.cos(az), sa = Math.sin(az), se = Math.sin(el), ce = Math.cos(el);
+    function pr(p) { var x = p[0] * ca - p[1] * sa, y = p[0] * sa + p[1] * ca; return [x, -(y * se + p[2] * ce), y * ce - p[2] * se]; }
+    function face(pts, c, s, layer) {
+      var q = pts.map(iso ? pr : function (p) { return [p[0], -p[1], -p[2]]; }), d = 0;
+      q.forEach(function (p) { d += p[2] / q.length; });
+      polys.push({ c: c, s: s, d: d, l: layer, q: q });
+    }
+    g.solids.forEach(function (s) {
+      if (s.c !== 'floor' && s.z >= CUT) return;
+      var P = s.poly, b = Math.min(s.z + s.h, s.c === 'floor' ? 1e9 : CUT), L = s.c === 'floor' ? 0 : 1;
+      if (iso && L) P.forEach(function (p, i) {
+        var q = P[(i + 1) % P.length], n = [q[1] - p[1], p[0] - q[0]], k = hyp(n) || 1;
+        if ((n[0] * sa + n[1] * ca) >= 0) return;       // грань смотрит от нас
+        face([p.concat(s.z), q.concat(s.z), q.concat(b), p.concat(b)], s.c, 0.55 + 0.3 * Math.max(0, n[0] * -0.8 / k + 0.2), L);
+      });
+      face(P.map(function (p) { return p.concat(b); }), s.c === 'wall' ? 'cap' : s.c, 1, L);
+    });
+    g.faces.forEach(function (x, i) { if (iso || x.c === 'roof') face(x.p, x.c, 0.75 + 0.1 * (i % 3), x.c === 'roof' ? 2 : 1.5); });
+    polys.sort(function (a, b) { return a.l - b.l || b.d - a.d; });
+    var x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    polys.forEach(function (p) { p.q.forEach(function (v) { x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]); }); });
+    var k = 1 / Math.max(x1 - x0, y1 - y0, 1), ox = (1 - (x1 - x0) * k) / 2, oy = (1 - (y1 - y0) * k) / 2;
+    return polys.map(function (p) { var v = []; p.q.forEach(function (a) { v.push(Math.round(((a[0] - x0) * k + ox) * 1e4) / 1e4, Math.round(((a[1] - y0) * k + oy) * 1e4) / 1e4); }); return { c: p.c, s: Math.round(p.s * 100) / 100, p: v }; });
   }
 
   // ---------------------------------------------------------------- IFC 2x3 для ArchiCAD
@@ -1065,7 +1352,10 @@ var Obmer = (function () {
 
   return {
     importRooms: importRooms, importScan: function (raw) { return importRooms(raw)[0]; }, compute: compute, view: view, dxf: dxf, demo: demo,
-    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf, assemble: assemble, ifc: ifc,
+    importOutside: importOutside, roofCompute: roofCompute, roofDxf: roofDxf, floorDxf: floorDxf, assemble: assemble, ifc: ifc, pdfPages: pdfPages, scene: scene, icon: icon,
+    pdfJSON: function (s) { return JSON.stringify(pdfPages(JSON.parse(s))); },
+    sceneJSON: function (s) { return JSON.stringify(scene(JSON.parse(s))); },
+    iconJSON: function (s) { return JSON.stringify(icon(JSON.parse(s))); },
     ifcText: function (s) { return ifc(JSON.parse(s)); },
     // строковые обёртки для Swift
     outsideJSON: function (s) { return JSON.stringify(importOutside(JSON.parse(s))); },

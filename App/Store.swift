@@ -32,6 +32,7 @@ struct ObjectInfo: Codable, Identifiable, Hashable {
 final class Store: ObservableObject {
     @Published var rooms: [RoomFile] = []
     @Published var objects: [ObjectInfo] = []
+    @Published var icons: [String: [IconPoly]] = [:]     // по id комнаты и объекта
     private let fm = FileManager.default
 
     private var root: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -67,6 +68,41 @@ final class Store: ObservableObject {
                             outside: model.isOutside, area: (try? Core.shared.plan(model).area) ?? 0)
         }
         .sorted { $0.id < $1.id }
+        var made: [String: [IconPoly]] = [:]
+        for (id, model, _) in found { made[id] = try? Core.shared.icon(Self.single(model, mode: "top")) }
+        for object in objects { made[object.id] = icon(object) }
+        icons = made
+    }
+
+    static func single(_ model: RoomModel, mode: String = "iso") -> BuildingFile {
+        var file = BuildingFile(name: model.name, mode: mode)
+        if model.isOutside { file.outside = [model] } else { file.floors = [FloorSheet(name: Floors.name(model.floor ?? 1), rooms: [model])] }
+        return file
+    }
+
+    /// Макет самого большого этажа, а без комнат — дом снаружи с крышей.
+    private func icon(_ object: ObjectInfo) -> [IconPoly]? {
+        guard var file = try? building(object) else { return nil }
+        func total(_ floor: FloorSheet) -> Double {
+            rooms.filter { $0.object == object.id && !$0.outside && Floors.name($0.floor) == floor.name }.reduce(0) { $0 + $1.area }
+        }
+        if let best = file.floors.max(by: { total($0) < total($1) }) {
+            file.floors = [best]
+            file.outside = []
+        }
+        return try? Core.shared.icon(file)
+    }
+
+    func building(_ object: ObjectInfo) throws -> BuildingFile {
+        let own = rooms.filter { $0.object == object.id }
+        let date = DateFormatter()
+        date.dateFormat = "dd.MM.yyyy"
+        let floors = try Floors.all.compactMap { n -> FloorSheet? in
+            let list = own.filter { !$0.outside && $0.floor == n }
+            return list.isEmpty ? nil : FloorSheet(name: Floors.name(n), rooms: try list.map { try load($0.id) })
+        }
+        return BuildingFile(name: object.name, date: date.string(from: Date()), floors: floors,
+                            outside: try own.filter(\.outside).map { try load($0.id) }, roof: roof(object.id))
     }
 
     // MARK: объекты
@@ -190,12 +226,20 @@ final class Store: ObservableObject {
 
     /// Все комнаты объекта по этажам одной моделью для ArchiCAD.
     func exportIFC(_ object: ObjectInfo) throws -> URL {
-        let list = rooms.filter { $0.object == object.id && !$0.outside }
-        let floors = try Floors.all.compactMap { n -> FloorSheet? in
-            let own = list.filter { $0.floor == n }
-            return own.isEmpty ? nil : FloorSheet(name: Floors.name(n), rooms: try own.map { try load($0.id) })
-        }
-        return try write(Core.shared.ifc(BuildingSheet(name: object.name, floors: floors)), name: object.name, ext: "ifc", to: root)
+        return try write(Core.shared.ifc(BuildingSheet(name: object.name, floors: try building(object).floors)), name: object.name, ext: "ifc", to: root)
+    }
+
+    func exportPDF(_ object: ObjectInfo) throws -> URL {
+        try write(PdfWriter.data(Core.shared.pages(building(object))), name: object.name, ext: "pdf", to: root)
+    }
+
+    func exportPDF(_ model: RoomModel, id: String) throws -> URL {
+        var file = Self.single(model)
+        file.name = objects.first { $0.id == model.object }?.name ?? model.name
+        let date = DateFormatter()
+        date.dateFormat = "dd.MM.yyyy"
+        file.date = date.string(from: Date())
+        return try write(PdfWriter.data(Core.shared.pages(file)), name: model.name, ext: "pdf", to: folder(id))
     }
 
     func exportRoof(_ roof: RoofModel, object: ObjectInfo) throws -> URL {

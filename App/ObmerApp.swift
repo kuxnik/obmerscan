@@ -22,9 +22,12 @@ struct ObjectList: View {
             List {
                 ForEach(store.objects) { object in
                     NavigationLink(value: object) {
-                        VStack(alignment: .leading) {
-                            Text(object.name)
-                            Text(summary(object)).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 14) {
+                            PlanIcon(polys: store.icons[object.id], size: 72)
+                            VStack(alignment: .leading) {
+                                Text(object.name)
+                                Text(summary(object)).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .swipeActions(edge: .trailing) {

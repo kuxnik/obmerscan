@@ -77,6 +77,7 @@ struct Prim: Decodable {
     var p: [Double]
     var s: String?
     var al: Int?
+    var mw: Double?     // наибольшая ширина текста
 }
 
 struct PlanWall: Decodable, Identifiable {
@@ -213,6 +214,37 @@ struct BuildingSheet: Codable {
     var floors: [FloorSheet]
 }
 
+/// Объект целиком: для PDF, 3D и значка.
+struct BuildingFile: Codable {
+    var name: String
+    var date: String = ""
+    var floors: [FloorSheet] = []
+    var outside: [RoomModel] = []
+    var roof: RoofModel? = nil
+    var mode: String = "iso"
+}
+
+struct PdfPage: Decodable {
+    var w: Double
+    var h: Double
+    var prims: [Prim]
+}
+
+struct IconPoly: Decodable {
+    var c: String
+    var s: Double
+    var p: [Double]
+}
+
+struct Scene3D: Decodable {
+    struct Group: Decodable {
+        var c: String
+        var v: [Float]
+    }
+    var size: [Double]
+    var groups: [Group]
+}
+
 struct CoreError: LocalizedError {
     var text: String
     var errorDescription: String? { text }
@@ -277,6 +309,10 @@ final class Core {
 
     /// IFC 2x3 — чистый ASCII, кириллица закодирована внутри.
     func ifc(_ building: BuildingSheet) throws -> Data { Data(try call("ifcText", [json(building)]).utf8) }
+
+    func pages(_ file: BuildingFile) throws -> [PdfPage] { try decode([PdfPage].self, call("pdfJSON", [json(file)])) }
+    func scene(_ file: BuildingFile) throws -> Scene3D { try decode(Scene3D.self, call("sceneJSON", [json(file)])) }
+    func icon(_ file: BuildingFile) throws -> [IconPoly] { try decode([IconPoly].self, call("iconJSON", [json(file)])) }
 
     func outside(_ input: OutsideInput) throws -> RoomModel {
         try decode(RoomModel.self, call("outsideJSON", [json(input)]))
